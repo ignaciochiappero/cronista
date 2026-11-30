@@ -1,70 +1,61 @@
 # Third-party notices
 
-Cronista's own code is under the Apache License 2.0 (see `LICENSE` and `NOTICE`). The installer
-on the Releases page also contains the software below, each under its own license.
+Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.0.0 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
 
-## FFmpeg
+## Speech models (downloaded on demand, not bundled in the installer)
 
-The installer bundles `ffmpeg.exe` (FFmpeg 9.0, version `n9.0.2-28-g669f5ab083`, the static
-`win64-lgpl` build from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)), licensed
-under the **GNU Lesser General Public License version 3** or later. Cronista runs it as a separate
-program, to capture the screen and the sound and to encode them.
+### Parakeet TDT 0.6B v3
 
-- License text: installed next to it, as `_internal\ffmpeg\LICENSE.txt`.
-- Build details (its version and configuration, as `ffmpeg -version` prints them):
-  `_internal\ffmpeg\BUILD.txt`.
-- Source code: FFmpeg at commit
-  [669f5ab083](https://github.com/FFmpeg/FFmpeg/commit/669f5ab083c7732c10f1ce9e4f1915960dd88457)
-  (branch `release/9.0`). The libraries linked into it come from the repositories and commits
-  named by the build scripts, BtbN/FFmpeg-Builds at commit
-  [63ac3265b0](https://github.com/BtbN/FFmpeg-Builds/tree/63ac3265b0789ea16c7b1f8351cd2ad195a28722)
-  (`scripts.d`). The build is `ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-9.0.zip`, from that
-  project's release `autobuild-2026-10-19-13-06`.
+- **Author & license:** NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)).
+- **Format used:** Unmodified int8 ONNX conversion by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), downloaded once on user request into `%LOCALAPPDATA%\Cronista\models\parakeet-tdt-0.6b-v3\`.
 
-The installers published for versions up to 0.4.0 bundled gyan.dev's "full" build of FFmpeg 9.0
-instead, under the GPL version 3; the notices installed with them describe it.
+### Canary 1B v2
 
-To use another FFmpeg, replace `_internal\ffmpeg\ffmpeg.exe` with a build that has the
-`gfxcapture` filter and the `h264_mf` encoder (Media Foundation), the two Cronista needs.
+- **Author & license:** NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([nvidia/canary-1b-v2](https://huggingface.co/nvidia/canary-1b-v2)).
+- **Format used:** Unmodified int8 ONNX conversion by [istupakov](https://huggingface.co/istupakov/canary-1b-v2-onnx), pinned to revision `5ebc1520cef7b6b318b3526ad17adbfe00bc1bfc` with SHA-256 verification, downloaded once when the user chooses **High** transcription quality into `%LOCALAPPDATA%\Cronista\models\canary-1b-v2\`.
 
-## Parakeet TDT 0.6B v3
+## External runtime & tools
 
-The speech model, by NVIDIA, licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
-[nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). Cronista uses
-its ONNX conversion (int8) by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx),
-through onnx-asr. The model files are unmodified.
+### ONNX Runtime
 
-## Canary 1B v2
+- **License:** MIT License ([microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)).
+- **Usage:** Loaded dynamically (`onnxruntime.dll`) via the Rust `ort` crate for CPU speech inference. If not already present locally, Cronista can download `onnxruntime-1.32.0-cp312-cp312-win_amd64.whl` from PyPI (`files.pythonhosted.org`) and extract `onnxruntime.dll` and `onnxruntime_providers_shared.dll` into `%LOCALAPPDATA%\Cronista\runtime\`.
 
-Not in the installer: Cronista downloads it when you choose **High** transcription quality. The
-speech model, by NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
-[nvidia/canary-1b-v2](https://huggingface.co/nvidia/canary-1b-v2). Cronista uses its ONNX conversion
-(int8) by [istupakov](https://huggingface.co/istupakov/canary-1b-v2-onnx), revision `5ebc1520`,
-through onnx-asr. The model files are unmodified.
+### FFmpeg
 
-## Python and its packages
+- **License:** GNU Lesser General Public License v3 or later (when using an LGPL build such as [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) `win64-lgpl`) or GPL (depending on the user's installed build).
+- **Usage:** Cronista 1.0.0 does **not** bundle `ffmpeg.exe` in the 6.4 MB installer; it invokes the user's installed `ffmpeg.exe` (e.g. via `winget install ffmpeg`) or an `ffmpeg.exe` placed beside `Cronista.exe` as a separate process for `gfxcapture` screen capture, `h264_mf` hardware encoding, audio mixing, subtitle burning, and file decoding.
+- *(Historical note: installers for legacy Python versions `0.5.0`–`0.8.0` bundled BtbN's static `win64-lgpl` FFmpeg 9.0 build and Python 3.11 / pywebview / PyInstaller; versions `<= 0.4.0` bundled gyan.dev's GPL full build. The notices shipped inside those releases document their exact bundled components.)*
 
-| Software | License |
-|---|---|
-| Python 3.11 | PSF License |
-| onnx-asr | MIT |
-| ONNX Runtime | MIT |
-| NumPy | BSD-3-Clause (and compatible licenses for its parts) |
-| pywebview | BSD-3-Clause |
-| pythonnet, clr-loader | MIT |
-| python-docx | MIT |
-| lxml | BSD-3-Clause |
-| ReportLab | BSD-3-Clause |
-| pycaw | MIT |
-| comtypes | MIT |
-| psutil | BSD-3-Clause |
-| threadpoolctl | BSD-3-Clause |
-| PyInstaller (bootloader) | GPL v2 or later, with an exception that allows distributing the programs it bundles under any license |
+## Rust crates (statically linked into `Cronista.exe`)
 
-The window is drawn by Microsoft Edge WebView2, which is part of Windows and not included.
+Direct runtime dependencies from `Cargo.toml` (resolved versions in `Cargo.lock`):
+
+| Crate | Version | License |
+|---|---|---|
+| `arboard` | 3.7.0 | MIT OR Apache-2.0 |
+| `chrono` | 0.4.45 | MIT OR Apache-2.0 |
+| `dirs` | 6.0.0 | MIT OR Apache-2.0 |
+| `eframe` | 0.31.1 | MIT OR Apache-2.0 |
+| `egui` | 0.31.1 | MIT OR Apache-2.0 |
+| `image` | 0.25.10 | MIT OR Apache-2.0 |
+| `ndarray` | 0.17.2 | MIT OR Apache-2.0 |
+| `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
+| `printpdf` | 0.7.0 | MIT |
+| `regex` | 1.13.2 | MIT OR Apache-2.0 |
+| `rfd` | 0.15.4 | MIT OR Apache-2.0 |
+| `rusqlite` (with bundled SQLite) | 0.32.1 | MIT (SQLite is Public Domain) |
+| `rustfft` | 6.4.1 | MIT OR Apache-2.0 |
+| `serde` | 1.0.229 | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 |
+| `thiserror` | 2.0.21 | MIT OR Apache-2.0 |
+| `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
+| `ureq` | 2.12.1 | MIT OR Apache-2.0 |
+| `uuid` | 1.29.3 | Apache-2.0 OR MIT |
+| `windows` | 0.58.0 | MIT OR Apache-2.0 |
+| `zip` | 2.6.1 | MIT |
 
 ## Test data
 
-`tests/data/en.wav` and `tests/data/es.wav` are synthetic speech, made with the voices that come
-with Windows (System.Speech: Microsoft Zira and Microsoft Sabina). They are only used by the tests.
+`tests/data/en.wav` and `tests/data/es.wav` are synthetic speech samples generated with Windows built-in voices (`System.Speech`: Microsoft Zira and Microsoft Sabina). They are used only by the automated test suite and are not distributed in the release binaries.

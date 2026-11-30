@@ -1,0 +1,170 @@
+{
+  "note": "Voice lines and on-screen captions. Every figure in A2c and A2d comes from benchmarks/results.json (medians of 5 warm runs).",
+  "claims": {
+    "startToWindow": {"old": "1.43 s", "new": "0.26 s", "ratio": "5.5x faster", "method": "process creation to first visible window, warm start, median of 10 alternating runs with no other heavy process busy (clean rerun; the first batch of 5 gave 1.61 s and 0.27 s)"},
+    "idleMemory": {"old": "884 MB", "new": "85 MB", "ratio": "10x less", "method": "private working set of the whole process tree 30 s after the window shows (the Task Manager figure), median of 5"},
+    "processes": {"old": "7 processes, 202 threads", "new": "1 process, 12 threads"},
+    "installer": {"old": "495 MB", "new": "6.4 MB", "ratio": "77x smaller", "method": "GitHub release asset size as GitHub shows it (518,949,057 and 6,727,649 bytes)"},
+    "units": "1 MB = 1,048,576 bytes everywhere, as Windows Task Manager and GitHub count them.",
+    "footnotes": {
+      "en": [
+        "Medians of warm runs on one laptop, Windows 11. At rest = not recording; the speech model now loads on demand.",
+        "The 655 MB speech model is downloaded once, on first launch, instead of with every release.",
+        "Transcription uses the same model in both versions, so its speed did not improve.",
+        "Scripts and raw logs: video/benchmarks in the repository."
+      ],
+      "es": [
+        "Medianas de arranques en caliente en una laptop con Windows 11. En reposo = sin grabar; el modelo de voz ahora se carga cuando hace falta.",
+        "El modelo de voz (655 MB) se descarga una sola vez, en el primer arranque, y ya no con cada versión.",
+        "La transcripción usa el mismo modelo en las dos versiones: su velocidad no mejoró.",
+        "Scripts y registros: video/benchmarks en el repositorio."
+      ]
+    }
+  },
+  "lines": [
+    {
+      "id": "A0",
+      "scene": "S0",
+      "vo": {
+        "en": "We interrupt this program... to announce it has been rewritten. In Rust!",
+        "es": "Interrumpimos este programa... para anunciar que ha sido reescrito. ¡En Rust!"
+      },
+      "captions": {
+        "en": ["PLEASE STAND BY", "WE INTERRUPT THIS PROGRAM", "REWRITTEN IN RUST"],
+        "es": ["ESPERE UN MOMENTO", "INTERRUMPIMOS ESTE PROGRAMA", "REESCRITO EN RUST"]
+      }
+    },
+    {
+      "id": "A1",
+      "scene": "S1",
+      "vo": {
+        "en": "Meet Cronista one point oh! It records your screen and writes down every word. Live. On your own computer.",
+        "es": "¡Con ustedes, Cronista uno punto cero! Graba tu pantalla y escribe cada palabra. En vivo. En tu propia computadora."
+      },
+      "captions": {
+        "en": ["CRONISTA 1.0", "RECORDS YOUR SCREEN", "WRITES EVERY WORD", "LIVE. ON YOUR COMPUTER."],
+        "es": ["CRONISTA 1.0", "GRABA TU PANTALLA", "ESCRIBE CADA PALABRA", "EN VIVO. EN TU COMPUTADORA."]
+      }
+    },
+    {
+      "id": "A2a",
+      "scene": "S2",
+      "vo": {
+        "en": "The old model ran on Python... with a whole web browser hiding behind the window.",
+        "es": "El modelo anterior funcionaba con Python... y con un navegador entero escondido detrás de la ventana."
+      },
+      "captions": {
+        "en": ["EXHIBIT A: THE OLD MODEL", "PYTHON + A HIDDEN BROWSER"],
+        "es": ["PRUEBA A: EL MODELO ANTERIOR", "PYTHON + UN NAVEGADOR ESCONDIDO"]
+      }
+    },
+    {
+      "id": "A2b",
+      "scene": "S3",
+      "vo": {
+        "en": "So we rebuilt it from scratch, in native Rust. One small program. Nothing hiding.",
+        "es": "Así que lo reconstruimos desde cero, en Rust nativo. Un solo programa. Nada escondido."
+      },
+      "captions": {
+        "en": ["REBUILT FROM SCRATCH", "ONE SMALL PROGRAM", "NOTHING HIDING"],
+        "es": ["RECONSTRUIDO DESDE CERO", "UN SOLO PROGRAMA", "NADA ESCONDIDO"]
+      }
+    },
+    {
+      "id": "A2c",
+      "scene": "S4",
+      "vo": {
+        "en": "It opens five times faster... and at rest, it uses one tenth of the memory!",
+        "es": "Abre cinco veces más rápido... ¡y en reposo usa la décima parte de la memoria!"
+      },
+      "captions": {
+        "en": ["LAB REPORT", "START-UP: 1.43 s TO 0.26 s", "MEMORY AT REST: 884 MB TO 85 MB"],
+        "es": ["INFORME DE LABORATORIO", "ARRANQUE: DE 1,43 s A 0,26 s", "MEMORIA EN REPOSO: DE 884 MB A 85 MB"]
+      }
+    },
+    {
+      "id": "A2d",
+      "scene": "S4",
+      "vo": {
+        "en": "Seven processes became one. And the installer? From almost five hundred megabytes... to under seven!",
+        "es": "Siete procesos pasaron a ser uno. ¿Y el instalador? De casi quinientos megas... ¡a menos de siete!"
+      },
+      "captions": {
+        "en": ["PROCESSES: 7 TO 1", "INSTALLER: 495 MB TO 6.4 MB"],
+        "es": ["PROCESOS: DE 7 A 1", "INSTALADOR: DE 495 MB A 6,4 MB"]
+      }
+    },
+    {
+      "id": "A3a",
+      "scene": "S5",
+      "vo": {
+        "en": "It hears you and the call separately... so every line says who spoke.",
+        "es": "Escucha tu voz y la llamada por separado... así cada línea dice quién habló."
+      },
+      "captions": {
+        "en": ["WHO SAID WHAT"],
+        "es": ["QUIÉN DIJO QUÉ"]
+      }
+    },
+    {
+      "id": "A3b",
+      "scene": "S6",
+      "vo": {
+        "en": "No picture needed? Switch to audio only.",
+        "es": "¿No necesitas imagen? Usa el modo solo audio."
+      },
+      "captions": {
+        "en": ["AUDIO-ONLY MODE"],
+        "es": ["MODO SOLO AUDIO"]
+      }
+    },
+    {
+      "id": "A3c",
+      "scene": "S7",
+      "vo": {
+        "en": "Have a file already? Drop it in.",
+        "es": "¿Ya tienes un archivo? Arrástralo."
+      },
+      "captions": {
+        "en": ["DROP ANY AUDIO OR VIDEO"],
+        "es": ["ARRASTRA CUALQUIER AUDIO O VIDEO"]
+      }
+    },
+    {
+      "id": "A3d",
+      "scene": "S8",
+      "vo": {
+        "en": "Search every word. Export to Word, P D F... or subtitled video.",
+        "es": "Busca cualquier palabra. Exporta a Word, PDF... o video subtitulado."
+      },
+      "captions": {
+        "en": ["SEARCH EVERY WORD", "WORD · PDF · SUBTITLED VIDEO"],
+        "es": ["BUSCA CUALQUIER PALABRA", "WORD · PDF · VIDEO SUBTITULADO"]
+      }
+    },
+    {
+      "id": "A3e",
+      "scene": "S9",
+      "vo": {
+        "en": "Ten themes. Two languages.",
+        "es": "Diez temas. Dos idiomas."
+      },
+      "captions": {
+        "en": ["TEN THEMES", "ENGLISH + SPANISH"],
+        "es": ["DIEZ TEMAS", "ESPAÑOL + INGLÉS"]
+      }
+    },
+    {
+      "id": "A4",
+      "scene": "S10",
+      "vo": {
+        "en": "Free. Open source. And not one word leaves your machine. Get Cronista one point oh on GitHub... today!",
+        "es": "Es gratis. Es de código abierto. Y ni una palabra sale de tu máquina. Descarga Cronista uno punto cero en GitHub... ¡hoy mismo!"
+      },
+      "captions": {
+        "en": ["FREE", "OPEN SOURCE", "100% LOCAL", "github.com/ignaciochiappero/cronista"],
+        "es": ["GRATIS", "CÓDIGO ABIERTO", "100% LOCAL", "github.com/ignaciochiappero/cronista"]
+      }
+    }
+  ]
+}

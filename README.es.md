@@ -10,8 +10,10 @@ Cronista graba tu pantalla principal, tu micrófono y el sonido de tu computador
 
 <picture>
   <source srcset="docs/tour-es.avif" type="image/avif" />
-  <img src="docs/screenshot-es.png" alt="Un recorrido por la app: nombrar la voz de la computadora, toda la pantalla grabándose, la transcripción en vivo diciendo quién habló, el video subtitulado, una entrevista arrastrada a la app y transcrita, buscar en el historial, exportar a Word y PDF, y los temas." />
+  <img src="docs/screenshot-es.png" alt="El video de Cronista 1.0, dentro de un televisor antiguo: la versión en Python al lado de la reescrita en Rust, las mejoras medidas (arranque, memoria en reposo, procesos, tamaño del instalador) y después la app grabando, distinguiendo voces, grabando solo audio, transcribiendo un archivo arrastrado, buscando, exportando y cambiando de tema." />
 </picture>
+
+▶ **[Míralo con sonido](docs/promo-es.mp4)** (1 min) · [in English](docs/promo.mp4)
 
 ![Cronista con una grabación abierta: su transcripción, los controles de grabación y el historial](docs/screenshot-es.png)
 
@@ -101,4 +103,6 @@ Para armar el instalador, sigue los pasos de [Build the installer](README.md#bui
 
 Cronista es de código abierto, bajo la [Licencia Apache 2.0](LICENSE). Copyright 2026 Nacho Chiappero. Ver [NOTICE](NOTICE).
 
-El instalador también incluye FFmpeg (LGPL v3), el modelo de voz Parakeet TDT de NVIDIA (CC BY 4.0) y Python con los paquetes que lista [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), cada uno con su propia licencia. La calidad **Alta** descarga el modelo de voz Canary 1B v2 de NVIDIA (CC BY 4.0).
+Cronista enlaza estáticamente las bibliotecas de Rust de código abierto listadas en [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), ejecuta una instalación externa de FFmpeg y, cuando el usuario lo solicita, descarga ONNX Runtime (MIT), el modelo de voz Parakeet TDT 0.6B v3 de NVIDIA (CC BY 4.0) y opcionalmente Canary 1B v2 de NVIDIA (CC BY 4.0). Consulta [SECURITY.md](SECURITY.md) para el detalle completo de seguridad y auditoría.
+
+El video de presentación usa "Malt Shop Bop" de Kevin MacLeod ([incompetech.com](https://incompetech.com)), con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), y efectos de sonido de [freesound.org](https://freesound.org) acreditados en [video/public/sfx/CREDITS.md](video/public/sfx/CREDITS.md). Su código, y los scripts detrás de cada cifra que muestra, están en [video/](video/).

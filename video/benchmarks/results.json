@@ -1,0 +1,608 @@
+{
+  "generated_at": "2026-11-27T01:04:17.361Z",
+  "measured_on": "2026-11-26",
+  "machine": {
+    "model": "ASUS TUF Dash F15 FX517ZC (laptop, on AC power)",
+    "cpu": "12th Gen Intel Core i5-12450H, 8 cores / 12 threads",
+    "ram_gb": 24,
+    "disk": "NVMe SSD (Intel SSDPEKNU512GZ)",
+    "os": "Windows 11 Home, build 26200"
+  },
+  "builds": {
+    "0.8.0": {
+      "stack": "Python 3.11.15 + pywebview on Microsoft Edge WebView2 + ONNX Runtime 1.31.0 (onnx-asr 0.12.0), packaged with PyInstaller (one folder)",
+      "binary": "The released installer, Cronista-Setup-0.8.0.exe from the v0.8.0 GitHub release (SHA-256 37c2a974a0866ad7def00671b08f64bbc34d6f959dffe8c89cc2d66a276a215c, checked against SHA256SUMS.txt), unpacked with innounp 2.71.4 and run from the unpacked folder. It was never installed.",
+      "published": "2026-10-21"
+    },
+    "1.0.0": {
+      "stack": "Rust (egui/eframe) + ONNX Runtime 1.32.0 loaded at run time, one executable",
+      "binary": "The Cronista.exe that Cronista-Setup-1.0.0.exe installed in %LOCALAPPDATA%\\Programs\\Cronista (12,411,904 bytes, byte-identical in size to dist\\Cronista\\Cronista.exe)",
+      "published": "2026-11-26"
+    }
+  },
+  "download_size": {
+    "method": "Asset sizes reported by the GitHub releases API (gh release view <tag> --json assets).",
+    "installer_bytes": {
+      "0.8.0": 518949057,
+      "1.0.0": 6727649
+    },
+    "installer_mb": {
+      "0.8.0": 518.9,
+      "1.0.0": 6.7
+    },
+    "installer_mib": {
+      "0.8.0": 494.9,
+      "1.0.0": 6.4
+    },
+    "portable_zip_bytes": {
+      "0.8.0": null,
+      "1.0.0": 6233156
+    },
+    "times_smaller": 77.1,
+    "what_the_installer_carries": {
+      "0.8.0": "Everything: the app, Python, the speech model (Parakeet TDT 0.6B v3 int8, 670 MB) and FFmpeg (134 MB). Works offline right after installing.",
+      "1.0.0": "The app only. On first launch it downloads the same speech model (670,619,803 bytes) and ONNX Runtime (a 16,698,767-byte download, 22,690,456 bytes on disk) to %LOCALAPPDATA%\\Cronista. FFmpeg is not included: it uses the one on PATH (winget install ffmpeg)."
+    },
+    "first_use_download_bytes": {
+      "0.8.0": 518949057,
+      "1.0.0": 694046219
+    },
+    "first_use_download_note": "Installer plus what the app fetches before it can transcribe. For 1.0.0: 6,727,649 + 670,619,803 + 16,698,767, and FFmpeg on top if the computer has none."
+  },
+  "disk_footprint": {
+    "method": "du -sb over the unpacked 0.8.0 folder (before its first run) and over the installed 1.0.0 folder plus the two folders it downloads. 1 MB = 1,000,000 bytes.",
+    "0.8.0": {
+      "whole_app_folder_bytes": 933639382,
+      "files": 220,
+      "speech_model_bytes": 670483024,
+      "ffmpeg_bytes": 134509874,
+      "app_only_bytes": 128646484,
+      "app_only_is": "Whole folder minus the speech model and FFmpeg: Python, its libraries and ONNX Runtime (39,275,512 bytes)",
+      "largest_parts_bytes": {
+        "onnxruntime": 39275512,
+        "numpy_and_its_libs": 27145296,
+        "PIL": 11257344,
+        "Cronista.exe": 9843344,
+        "libcrypto": 7986688,
+        "lxml": 6901432,
+        "onnx_asr": 6876463,
+        "python311.dll": 5846016
+      }
+    },
+    "1.0.0": {
+      "install_folder_bytes": 16829291,
+      "install_folder_is": "Cronista.exe (12,411,904), the uninstaller (4,394,754) and the license notices",
+      "executable_bytes": 12411904,
+      "onnx_runtime_bytes": 22690456,
+      "speech_model_bytes": 670619803,
+      "app_only_bytes": 35102360,
+      "app_only_is": "Cronista.exe plus ONNX Runtime, the counterpart of 0.8.0's app-only figure",
+      "everything_after_first_launch_bytes": 710139550,
+      "everything_after_first_launch_is": "Install folder + speech model + ONNX Runtime, without FFmpeg (not bundled)"
+    },
+    "times_smaller": {
+      "app_only": 3.7,
+      "executable_vs_app_only_without_onnx_runtime": 7.2,
+      "everything_including_model": 1.3
+    },
+    "high_quality_model_bytes": 1029326602,
+    "high_quality_model_note": "Canary 1B v2 (int8), optional and downloaded on demand in both versions. Not part of any figure above."
+  },
+  "caveats": [
+    "Installer size is not the whole download. The 0.8.0 installer carried the speech model (670 MB) and FFmpeg (134 MB); the 1.0.0 installer carries neither. On first launch 1.0.0 downloads the same model plus ONNX Runtime (687 MB), and it needs an FFmpeg on PATH. Bytes fetched before the first transcription: 519 MB for 0.8.0, 694 MB for 1.0.0. '77 times smaller' is true of the installer only.",
+    "With the model, disk use is close: 934 MB for 0.8.0 (FFmpeg included) against 710 MB for 1.0.0 (FFmpeg not included). The app itself, without model and FFmpeg, went from 128.6 MB to 35.1 MB (12.4 MB executable + 22.7 MB ONNX Runtime).",
+    "Idle memory compares the apps as shipped, and the gap comes mostly from a design change: 0.8.0 loads the speech model at start and keeps it in memory; 1.0.0 loads it when it is first needed and unloads it after 60 seconds of not using it. While transcribing, both hold the same model: peak working set 924 MB (0.8.0 engine) against 880 MB (1.0.0 engine). '10 times less memory' is true at idle only.",
+    "Three memory figures are reported. Private working set is what Task Manager shows (884 MB against 85 MB). Working set (1,210 MB against 154 MB) is what 1.0.0 prints in its own header and what the README calls about 150 MB. Private commit is 1,326 MB against 105 MB.",
+    "'Ready' does not mean the same in both: in 0.8.0 the green dot appears once the model has loaded (about 11 s); in 1.0.0 it is there at once and the model loads later, on first use (2.9 s in the harness). Window and painted times are the like-for-like comparison; the ratio on 'ready' overstates it.",
+    "Start times are warm starts (files already in the OS cache, one discarded warm-up). A cold start after a reboot was not measured. Start times came in two groups during the session (0.8.0: about 2.5 s in runs 1-2, 1.3-1.6 s in runs 3-5; 1.0.0: about 0.35 s, then 0.25-0.27 s); both versions moved together.",
+    "Transcription is not faster. The same file took a median of 42.6 s in 0.8.0 and 51.7 s in 1.0.0 (ranges 39.9-48.5 s and 45.6-55.0 s, overlapping): 1.0.0 was about 20% slower here. Both run the same Parakeet int8 model in ONNX Runtime on 4 threads; the runtime versions differ (1.31.0 and 1.32.0). Only loading the model got faster (9.0 s to 2.9 s) and peak commit dropped (1,284 MB to 864 MB).",
+    "For the transcription figures only, 0.8.0 ran from its source at the v0.8.0 tag in a Python 3.11 environment with the library versions its installer bundles, not from the frozen executable; 1.0.0 ran as a small command-line program built against the app's library crate. Neither opens a window. Every other 0.8.0 figure comes from the released binary.",
+    "The test audio is 38 seconds of read speech (one English and one Spanish clip from tests/data) repeated eight times. The two transcripts are the same except for one spot ('mientras hablo,' against 'mientro,').",
+    "One machine, one evening. Other heavy jobs (text-to-speech on the GPU, renders, builds) were running on it before and after; during the timed runs no other job held the shared lock, and every run started only after total CPU stayed under 15% for three seconds (no run timed out waiting).",
+    "Memory was measured on an empty history with default settings, the first-run guide already dismissed and the dark theme. Part of 0.8.0's figure belongs to its six msedgewebview2.exe processes (see processes_in_last_run).",
+    "The '890 MB' shown in the earlier promo video is the unpacked 0.8.0 folder in MiB (933,639,382 bytes), not the installer, which is 519 MB (495 MiB)."
+  ],
+  "start_time": {
+    "method": "measure-app.ps1. Stopwatch from just before Process.Start to (window) the first visible, non-cloaked top-level window of the process, (painted) the first PrintWindow capture of it holding 12 or more distinct colors, (ready) the first capture showing the green dot of the status pill. Warm starts: one discarded warm-up run first, files in the OS cache. Each run waited for total CPU under 15% for three seconds. 5 ms polling before the window shows, about 100 ms resolution for 'ready'.",
+    "0.8.0": {
+      "window_ms": {
+        "median": 1608,
+        "min": 1310,
+        "max": 2648,
+        "runs": 5,
+        "values": [
+          2648,
+          2469,
+          1310,
+          1608,
+          1449
+        ]
+      },
+      "painted_ms": {
+        "median": 2778,
+        "min": 2261,
+        "max": 4475,
+        "runs": 5,
+        "values": [
+          4475,
+          4277,
+          2261,
+          2778,
+          2431
+        ]
+      },
+      "ready_ms": {
+        "median": 11267,
+        "min": 9950,
+        "max": 14883,
+        "runs": 5,
+        "values": [
+          14883,
+          14572,
+          11267,
+          10520,
+          9950
+        ]
+      }
+    },
+    "1.0.0": {
+      "window_ms": {
+        "median": 272,
+        "min": 250,
+        "max": 359,
+        "runs": 5,
+        "values": [
+          343,
+          359,
+          250,
+          252,
+          272
+        ]
+      },
+      "painted_ms": {
+        "median": 362,
+        "min": 326,
+        "max": 466,
+        "runs": 5,
+        "values": [
+          449,
+          466,
+          326,
+          330,
+          362
+        ]
+      },
+      "ready_ms": {
+        "median": 419,
+        "min": 374,
+        "max": 532,
+        "runs": 5,
+        "values": [
+          516,
+          532,
+          374,
+          378,
+          419
+        ]
+      }
+    },
+    "times_faster": {
+      "window": 5.9,
+      "painted": 7.7,
+      "ready": 26.9
+    },
+    "runs_per_version": {
+      "0.8.0": 5,
+      "1.0.0": 5
+    },
+    "runs_started_without_a_quiet_cpu": {
+      "0.8.0": 0,
+      "1.0.0": 0
+    }
+  },
+  "idle_memory": {
+    "method": "measure-app.ps1. 30 seconds after the window showed, with nothing done in the app: sum over the process tree (the app's process and every descendant) of Working Set - Private (what Task Manager shows as Memory), Working Set and Private Bytes (commit), from Win32_PerfRawData_PerfProc_Process. Three samples one second apart, the median kept; then the median over the runs.",
+    "0.8.0": {
+      "private_working_set_mb": {
+        "median": 883.9,
+        "min": 880.2,
+        "max": 888.1,
+        "runs": 5,
+        "values": [
+          880.2,
+          885.4,
+          883.2,
+          888.1,
+          883.9
+        ]
+      },
+      "working_set_mb": {
+        "median": 1210.4,
+        "min": 1204.2,
+        "max": 1213.1,
+        "runs": 5,
+        "values": [
+          1204.2,
+          1210.5,
+          1210.4,
+          1213.1,
+          1209
+        ]
+      },
+      "private_commit_mb": {
+        "median": 1325.7,
+        "min": 1323.7,
+        "max": 1330.4,
+        "runs": 5,
+        "values": [
+          1323.7,
+          1326.5,
+          1325.7,
+          1330.4,
+          1325.2
+        ]
+      },
+      "process_count": {
+        "median": 7,
+        "min": 7,
+        "max": 7,
+        "runs": 5,
+        "values": [
+          7,
+          7,
+          7,
+          7,
+          7
+        ]
+      },
+      "thread_count": {
+        "median": 202,
+        "min": 195,
+        "max": 202,
+        "runs": 5,
+        "values": [
+          195,
+          202,
+          202,
+          202,
+          202
+        ]
+      },
+      "processes_in_last_run": [
+        {
+          "pid": 28780,
+          "name": "Cronista.exe",
+          "private_working_set_mb": 759.9,
+          "working_set_mb": 828.7,
+          "private_commit_mb": 1134.3,
+          "threads": 52
+        },
+        {
+          "pid": 28052,
+          "name": "msedgewebview2.exe",
+          "private_working_set_mb": 25.7,
+          "working_set_mb": 110.3,
+          "private_commit_mb": 33.8,
+          "threads": 55
+        },
+        {
+          "pid": 5316,
+          "name": "msedgewebview2.exe",
+          "private_working_set_mb": 2.1,
+          "working_set_mb": 18.7,
+          "private_commit_mb": 3.5,
+          "threads": 12
+        },
+        {
+          "pid": 9092,
+          "name": "msedgewebview2.exe",
+          "private_working_set_mb": 67.3,
+          "working_set_mb": 124,
+          "private_commit_mb": 106.5,
+          "threads": 21
+        },
+        {
+          "pid": 10276,
+          "name": "msedgewebview2.exe",
+          "private_working_set_mb": 7.6,
+          "working_set_mb": 40.8,
+          "private_commit_mb": 12.9,
+          "threads": 27
+        },
+        {
+          "pid": 15540,
+          "name": "msedgewebview2.exe",
+          "private_working_set_mb": 3.3,
+          "working_set_mb": 20.9,
+          "private_commit_mb": 8,
+          "threads": 12
+        },
+        {
+          "pid": 26876,
+          "name": "msedgewebview2.exe",
+          "private_working_set_mb": 18,
+          "working_set_mb": 65.6,
+          "private_commit_mb": 26.2,
+          "threads": 23
+        }
+      ]
+    },
+    "1.0.0": {
+      "private_working_set_mb": {
+        "median": 85.4,
+        "min": 84.3,
+        "max": 85.6,
+        "runs": 5,
+        "values": [
+          85.6,
+          85.4,
+          85.4,
+          85.6,
+          84.3
+        ]
+      },
+      "working_set_mb": {
+        "median": 153.9,
+        "min": 152.8,
+        "max": 154.1,
+        "runs": 5,
+        "values": [
+          154,
+          153.9,
+          153.9,
+          154.1,
+          152.8
+        ]
+      },
+      "private_commit_mb": {
+        "median": 105.3,
+        "min": 103.5,
+        "max": 105.5,
+        "runs": 5,
+        "values": [
+          105.5,
+          105.3,
+          105.4,
+          105.2,
+          103.5
+        ]
+      },
+      "process_count": {
+        "median": 1,
+        "min": 1,
+        "max": 1,
+        "runs": 5,
+        "values": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "thread_count": {
+        "median": 12,
+        "min": 12,
+        "max": 12,
+        "runs": 5,
+        "values": [
+          12,
+          12,
+          12,
+          12,
+          12
+        ]
+      },
+      "processes_in_last_run": [
+        {
+          "pid": 12784,
+          "name": "Cronista.exe",
+          "private_working_set_mb": 84.3,
+          "working_set_mb": 152.8,
+          "private_commit_mb": 103.5,
+          "threads": 12
+        }
+      ]
+    },
+    "times_less": {
+      "private_working_set": 10.4,
+      "working_set": 7.9,
+      "private_commit": 12.6
+    }
+  },
+  "transcription": {
+    "method": "run-transcription.sh. The same 304.8-second WAV (the repository's tests/data/en.wav and es.wav, alternated eight times; 16 kHz mono) through each version's own importer.transcribe_file: FFmpeg decode, then Parakeet TDT 0.6B v3 int8 on 4 threads over 30-second chunks. 0.8.0: its Python source at the v0.8.0 tag in a Python 3.11 venv with the versions the installer bundles (onnx-asr 0.12.0, onnxruntime 1.31.0, numpy 2.4.6), its bundled model and FFmpeg. 1.0.0: transcribe-bench-rs, a release build against the cronista library crate with the app's release profile, with the model and ONNX Runtime 1.32.0 the app downloads and the FFmpeg on PATH. Neither harness opens a window. load_s is process start (0.8.0: first import) until the model is loaded; peak memory is the process's own PeakWorkingSetSize and PeakPagefileUsage at exit.",
+    "0.8.0": {
+      "runs": 5,
+      "audio_s": 304.8,
+      "load_s": {
+        "median": 8.96,
+        "min": 8.15,
+        "max": 14.64,
+        "runs": 5,
+        "values": [
+          9.22,
+          8.79,
+          14.64,
+          8.96,
+          8.15
+        ]
+      },
+      "transcribe_s": {
+        "median": 42.64,
+        "min": 39.9,
+        "max": 48.54,
+        "runs": 5,
+        "values": [
+          48.54,
+          41.36,
+          42.64,
+          46.14,
+          39.9
+        ]
+      },
+      "total_s": {
+        "median": 55.16,
+        "min": 48.11,
+        "max": 57.83,
+        "runs": 5,
+        "values": [
+          57.83,
+          50.21,
+          57.34,
+          55.16,
+          48.11
+        ]
+      },
+      "peak_working_set_mb": {
+        "median": 924.3,
+        "min": 924.2,
+        "max": 925.1,
+        "runs": 5,
+        "values": [
+          925.1,
+          924.3,
+          924.9,
+          924.2,
+          924.2
+        ]
+      },
+      "peak_commit_mb": {
+        "median": 1284,
+        "min": 1283.5,
+        "max": 1284.6,
+        "runs": 5,
+        "values": [
+          1284.3,
+          1283.7,
+          1284.6,
+          1283.5,
+          1284
+        ]
+      },
+      "words": 836,
+      "segments": 59
+    },
+    "1.0.0": {
+      "runs": 5,
+      "audio_s": 304.8,
+      "load_s": {
+        "median": 2.94,
+        "min": 2.82,
+        "max": 5.13,
+        "runs": 5,
+        "values": [
+          2.82,
+          2.95,
+          5.13,
+          2.93,
+          2.94
+        ]
+      },
+      "transcribe_s": {
+        "median": 51.69,
+        "min": 45.64,
+        "max": 54.97,
+        "runs": 5,
+        "values": [
+          45.64,
+          54.97,
+          51.69,
+          52.64,
+          45.64
+        ]
+      },
+      "total_s": {
+        "median": 55.56,
+        "min": 48.46,
+        "max": 57.92,
+        "runs": 5,
+        "values": [
+          48.46,
+          57.92,
+          56.82,
+          55.56,
+          48.58
+        ]
+      },
+      "peak_working_set_mb": {
+        "median": 880.2,
+        "min": 879.7,
+        "max": 881.1,
+        "runs": 5,
+        "values": [
+          879.7,
+          880.2,
+          880.1,
+          881.1,
+          881
+        ]
+      },
+      "peak_commit_mb": {
+        "median": 864.4,
+        "min": 863.7,
+        "max": 865.7,
+        "runs": 5,
+        "values": [
+          863.7,
+          864.4,
+          864.2,
+          865.2,
+          865.7
+        ]
+      },
+      "words": 837,
+      "segments": 59
+    },
+    "ratios_old_over_new": {
+      "load_s": 3.05,
+      "transcribe_s": 0.82,
+      "peak_working_set_mb": 1.05,
+      "peak_commit_mb": 1.49
+    },
+    "realtime_factor": {
+      "0.8.0": 7.1,
+      "1.0.0": 5.9
+    }
+  },
+  "start_up_run2": {
+    "0.8.0": {
+      "window": {
+        "n": 10,
+        "median_ms": 1425.5,
+        "min_ms": 1047,
+        "max_ms": 2233
+      },
+      "painted": {
+        "n": 10,
+        "median_ms": 2495,
+        "min_ms": 1891,
+        "max_ms": 3912
+      },
+      "disturbed_runs": 0
+    },
+    "1.0.0": {
+      "window": {
+        "n": 10,
+        "median_ms": 260,
+        "min_ms": 199,
+        "max_ms": 375
+      },
+      "painted": {
+        "n": 10,
+        "median_ms": 337.5,
+        "min_ms": 261,
+        "max_ms": 499
+      },
+      "disturbed_runs": 0
+    },
+    "ratio_window": 5.48,
+    "ratio_painted": 7.39,
+    "method": "Clean confirmation rerun, 2026-11-26 22:20-22:28: 10 warm launches per version after one discarded warm-up, alternating versions, start only (no 30 s idle wait), CPU accounted per run (no render, build or text-to-speech process busy in any run). Raw: raw/start-*.run2.jsonl.",
+    "headline": "These are the start-up figures used in the video (1.43 s and 0.26 s, 5.5x). The first batch (5 runs, 1.61 s and 0.27 s, 5.9x) overlapped with other heavy work on the machine."
+  },
+  "transcription_run2": {
+    "status": "abandoned",
+    "reason": "The disturbance check counted the 0.8.0 harness (python.exe) as a watched text-to-speech process, so every run was flagged; the machine also had about 5 other cores busy (Chrome, an IDE). Transcription speed is not claimed in the video; the run-1 figures (42.6 s vs 51.7 s for 304.8 s of audio) stand."
+  }
+}

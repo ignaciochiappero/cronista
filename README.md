@@ -10,8 +10,10 @@ Cronista records your main screen, your microphone and the sound of your compute
 
 <picture>
   <source srcset="docs/tour.avif" type="image/avif" />
-  <img src="docs/screenshot.png" alt="A tour of the app: naming the computer's voice, the whole screen being recorded, the live transcript saying who spoke, the subtitled video, an interview dragged onto it and transcribed, searching the history, the Word and PDF export, and the themes." />
+  <img src="docs/screenshot.png" alt="The Cronista 1.0 promo, set inside an old television: the Python version next to the Rust rewrite, the measured gains (start-up, memory at rest, processes, installer size), then the app recording, telling voices apart, recording audio only, transcribing a dropped file, searching, exporting and switching themes." />
 </picture>
+
+▶ **[Watch it with sound](docs/promo.mp4)** (1 min) · [en español](docs/promo-es.mp4)
 
 ![Cronista with a recording open: its transcript, the recording controls, and the history](docs/screenshot.png)
 
@@ -118,9 +120,9 @@ Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md dist\Cronista\
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\cronista.iss
 ```
 
-PyInstaller puts the app, Python, the model and FFmpeg in `dist\Cronista` (about 890 MB); Inno Setup packs that into `dist\Cronista-Setup-<version>.exe`. The installer installs to `%LOCALAPPDATA%\Programs\Cronista` and adds an uninstaller that keeps the recordings and the history. The packaged app writes its output and errors to `%LOCALAPPDATA%\Cronista\cronista.log`.
+Inno Setup packs `dist\Cronista` (about 12 MB uncompressed) into `dist\Cronista-Setup-<version>.exe` (~6.4 MB). The installer installs per-user into `%LOCALAPPDATA%\Programs\Cronista` with no administrator rights required and adds an uninstaller that removes downloaded models while keeping your recordings and history.
 
-The bundled FFmpeg must be an LGPL build. The spec takes the `ffmpeg.exe` that `FFMPEG_EXE` points to (else the one on PATH), stops if it was configured with `--enable-gpl` or `--enable-nonfree`, and puts the build's `LICENSE.txt` next to it, with its version and configuration in `BUILD.txt`. The installer uses BtbN's static LGPL build of FFmpeg 9.0 (`ffmpeg-n9.0-latest-win64-lgpl-9.0.zip` on the [BtbN/FFmpeg-Builds releases](https://github.com/BtbN/FFmpeg-Builds/releases), unzipped outside the repo). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) names the exact build and where its source is, so update it when the build changes.
+FFmpeg is not bundled in the v1.0.0 installer: Cronista uses `ffmpeg.exe` from `PATH` (for example `winget install ffmpeg`) or an `ffmpeg.exe` placed alongside `Cronista.exe` (such as BtbN's static `win64-lgpl` build). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [SECURITY.md](SECURITY.md) for full component and audit details.
 
 ## Limits
 
@@ -133,4 +135,6 @@ The bundled FFmpeg must be an LGPL build. The spec takes the `ffmpeg.exe` that `
 
 Cronista is open source under the [Apache License 2.0](LICENSE). Copyright 2026 Nacho Chiappero. See [NOTICE](NOTICE).
 
-The installer also contains FFmpeg (LGPL v3), the Parakeet TDT speech model by NVIDIA (CC BY 4.0), and Python with the packages listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), each under its own license. **High** quality downloads the Canary 1B v2 speech model by NVIDIA (CC BY 4.0).
+Cronista statically links the open-source Rust crates listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), invokes an external FFmpeg installation, and on user request downloads ONNX Runtime (MIT), the Parakeet TDT 0.6B v3 speech model by NVIDIA (CC BY 4.0), and optionally the Canary 1B v2 speech model by NVIDIA (CC BY 4.0).
+
+The promo video uses "Malt Shop Bop" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and sound effects from [freesound.org](https://freesound.org) credited in [video/public/sfx/CREDITS.md](video/public/sfx/CREDITS.md). Its source, and the scripts behind every figure it shows, are in [video/](video/).

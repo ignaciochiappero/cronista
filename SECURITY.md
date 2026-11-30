@@ -1,69 +1,95 @@
 # Security
 
-Cronista records your screen and what is said. This page says exactly what it records, where it keeps it, and what it runs, so you can decide whether to trust it.
+Cronista records your screen and what is said. This document describes its architecture, threat model, network activity, local storage, external processes, and known limits as implemented in **Cronista 1.0.0** (native Rust), so users and security auditors can verify every claim directly against the source code.
 
-## Report a vulnerability
+## Supported versions & reporting a vulnerability
 
-Please report it privately, not in a public issue: use **Report a vulnerability** in the Security tab of this repository. Fixes are released for the latest version only.
+| Version | Status |
+|---------|--------|
+| `1.0.x` (native Rust) | Supported — security fixes are released for the latest version only |
+| `<= 0.8.x` (legacy Python / WebView2) | End of life — no longer maintained |
+
+Please report vulnerabilities privately rather than opening a public issue: use **Report a vulnerability** in the **Security** tab of this repository.
 
 ## In short
 
 | Question | Answer |
 |----------|--------|
-| Does it send anything over the network? | No. The speech models run on your computer. There is no update check, no telemetry, and no account. The one connection it makes is one you ask for: choosing **High** transcription quality downloads its model, once (see [The model it downloads](#the-model-it-downloads)). |
-| What does it record? | Only between pressing the red button and pressing it again: your whole main screen, the microphone you chose, and, with **Computer sound** on, what your computer plays. |
-| Does it read my other files? | Only an audio or video file you drop on its window or choose with **Transcribe a file**. It reads that file where it is, and never changes, moves or copies it. |
-| Does it need administrator rights? | No. It installs for the current user only. |
-| Is the installer signed? | Not yet. Windows SmartScreen warns about it. Check the download against its SHA-256 before running it. |
+| Does it send anything over the network? | No audio, video, transcripts, telemetry, crash reports, update checks, or analytics ever leave your machine. There are no accounts and no cloud APIs. The only outbound HTTPS requests are optional, user-initiated one-time downloads of the local speech runtime/models (see [Network activity & downloaded components](#network-activity--downloaded-components)). |
+| What does it record? | Only between pressing **Record** and **Stop** (max 4 hours per session): in **Screen + Audio** mode, your entire primary monitor, your chosen microphone, and—when **Computer sound** is enabled—all system audio output; in **Audio only** mode, only microphone and optional system audio (no screen capture). |
+| Does it read other files? | Only audio/video files you explicitly drop onto the window or select in the native Windows file dialog (**Transcribe a file**). Cronista reads those files in place and never modifies, moves, copies, or deletes them. |
+| Does it open network ports or run a web browser? | No. Cronista 1.0 is a standalone native Rust desktop executable (`eframe`/`egui`). It embeds no web browser, no WebView2, no HTML/JavaScript engine, and listens on no TCP/UDP ports. |
+| Does it need administrator rights? | No. The Inno Setup installer (`PrivilegesRequired=lowest`) installs per-user into `%LOCALAPPDATA%\Programs\Cronista`. |
+| Is the installer or executable code-signed? | Not yet. Windows SmartScreen displays a warning on first run. Verify the SHA-256 checksum before running, or build from source. |
 
-## What it stores
+## Architecture & attack surface
 
-| Where | What |
-|-------|------|
-| `Videos\Cronista\<date and time>\` | One folder per recording: `recording.mp4`, `transcript.srt`, `transcript.txt`, `recorder.log` (FFmpeg's messages while recording), and `transcript.docx`, `transcript.pdf` or `recording-subtitled.mp4` once you make them. While a recording runs, the folder also holds its parts (`screen.mp4`, `audio.m4a`) and the audio the speech model reads (`audio-16k*.f32`, one file per audio source); they are deleted when it stops. While a subtitled copy is made, `subtitles.ass` is there too, and is deleted when it is done. A file you transcribe gets a folder of its own: `transcript.srt`, `transcript.txt`, and its exports or `<file name>-subtitled.mp4` once you make them; while it is being transcribed, the folder also holds the sound the speech model reads (`audio-16k.f32`), deleted at the end. |
-| `%LOCALAPPDATA%\Cronista\library.db` | The history: each recording's title, date, length, size, folder, the names of its audio sources, and its full transcript (with which source said each phrase), which is what the search looks through. For a transcribed file, also where that file is. |
-| `%LOCALAPPDATA%\Cronista\settings.json` | The microphone you chose (its Windows device id), the video quality, the transcription quality, whether computer sound is on, the names you gave the two audio sources, whether recordings get a subtitled copy, the theme, the language, and whether the guide was shown. |
-| `%LOCALAPPDATA%\Cronista\models\canary-1b-v2\` | The model for **High** transcription quality, once you choose it: four files, about 1 GB. A download that stops leaves `<file>.part` and goes on from there next time. Uninstalling the app deletes this folder. |
-| `%LOCALAPPDATA%\Cronista\cronista.log` | A line each time the app starts, and the details of any error. Not what was said. |
+Cronista 1.0.0 was rewritten from scratch as a single native Rust binary (`Cronista.exe`), eliminating the legacy Python runtime, PyInstaller bootloader, pywebview bridge, and Microsoft Edge WebView2 surface.
 
-None of these files are encrypted. The recordings and the history hold what was said in them: anyone who can read your user profile can read them too.
+- **UI & rendering:** Native GPU-accelerated immediate-mode UI (`eframe` / `egui` over `glow`). No HTML/DOM parsing, no JavaScript execution, no IPC bridge from web content, and no external resources loaded by the UI.
+- **Database safety (`src/library.rs`):** Local history uses bundled SQLite (`rusqlite`) with FTS5 full-text search. All queries use parameterized bindings (`params!`), and every FTS5 search token is quoted and escaped (`sanitize_fts_query`) so punctuation and operators are treated as literals.
+- **Deletion safeguard (`src/controller.rs`):** Deleting a recording canonicalizes both the recording folder and the `Videos\Cronista` root (`fs::canonicalize`) and only invokes recursive deletion when `folder.parent() == Some(root)`. Imported external media (`kind = 'audio' | 'video'`) is never deleted; only Cronista's own transcript folder is removed.
+- **Document & subtitle escaping (`src/export.rs`, `src/subtitles.rs`, `src/settings.rs`):** Word (`.docx`) exports XML-escape all titles, dates, speaker labels, and transcript text (`xml_escape`); ASS subtitle generation strips ASS override/control characters (`{`, `}`, `\`); speaker labels are whitespace-collapsed and capped at 40 characters.
+- **Memory safety & `unsafe` FFI boundary:** All parsing, HTTP transfers, SHA-256 hashing, SQLite access, ZIP/OOXML/PDF export, audio DSP/FFT, and UI code are written in safe Rust. `unsafe` blocks are strictly confined to five Win32 OS interop modules:
+  - `src/engine/wasapi.rs` — Windows COM / WASAPI microphone and loopback audio capture.
+  - `src/engine/audio_sources.rs` — Win32 named pipes (`CreateNamedPipeW`, overlapped I/O) and `QueryPerformanceCounter`.
+  - `src/engine/recorders.rs` — `EnumDisplayMonitors` and a temporary 1×1 pixel window used to flush `gfxcapture` on a static screen when stopping.
+  - `src/engine/stt.rs` — `GetProcessMemoryInfo` to display local process working-set RAM in the status bar.
+  - `src/ui/app.rs` — `DwmSetWindowAttribute` (Windows 11 rounded corners) and `GetMonitorInfoW` / `SetWindowPos` (centering the window inside the monitor work area).
 
-**Delete** removes a recording from the history together with its folder. It only ever deletes a folder that sits directly in `Videos\Cronista`. For a transcribed file, that is the folder Cronista made for its transcript: the file itself is never deleted. Uninstalling the app keeps your recordings and the history; delete those folders yourself if you want them gone.
+## Network activity & downloaded components
 
-## Programs it runs
+Cronista makes **zero** network connections on startup, during recording, during local transcription, or during export. All outbound HTTP requests in the codebase pass through `src/downloads.rs` (`ureq` over HTTPS with `User-Agent: Cronista`) and occur **only** when the user explicitly initiates a one-time setup or quality download:
 
-| Program | Used for | Network |
-|---------|----------|---------|
-| `ffmpeg.exe`, installed with the app | Capturing the screen, mixing and encoding the sound, putting both together in `recording.mp4`, making the subtitled copy, and reading the length and the sound of a file you transcribe | None |
-| Windows Explorer | **Show in folder**, and showing an exported file | None |
-| `clip.exe` (part of Windows) | **Copy text** | None |
-| Your default video player | **Play** | Whatever that player does |
+| Component | Trigger | Source URL | Files & Size | Destination | Integrity check (`src/engine/stt.rs`, `src/downloads.rs`) |
+|-----------|---------|------------|--------------|-------------|-----------------------------------------------------------|
+| **ONNX Runtime** (`onnxruntime.dll`, `onnxruntime_providers_shared.dll`) | Clicking the speech-engine download button (only if no local `onnxruntime.dll` is found) | `https://files.pythonhosted.org/packages/a9/3e/.../onnxruntime-1.32.0-cp312-cp312-win_amd64.whl` | 1 wheel (`16,698,767` bytes); only the two DLLs are extracted and the wheel is deleted | `%LOCALAPPDATA%\Cronista\runtime\` | HTTPS + exact byte size (`16,698,767` bytes); see [Known limits](#known-limits) |
+| **Parakeet TDT 0.6B v3** (int8 ONNX, default **Medium-low** / live STT) | Clicking the speech-engine download button (only if not already present locally) | `https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main` | 5 files (`config.json`, `vocab.txt`, `nemo128.onnx`, `decoder_joint-model.int8.onnx`, `encoder-model.int8.onnx`; `670,619,803` bytes total) | `%LOCALAPPDATA%\Cronista\models\parakeet-tdt-0.6b-v3\` | HTTPS + exact byte size per file; see [Known limits](#known-limits) |
+| **Canary 1B v2** (int8 ONNX, optional **High** transcription quality) | Selecting **High** transcription quality | `https://huggingface.co/istupakov/canary-1b-v2-onnx/resolve/5ebc1520cef7b6b318b3526ad17adbfe00bc1bfc` (pinned commit `5ebc1520`) | 4 files (`config.json`, `vocab.txt`, `decoder-model.int8.onnx`, `encoder-model.int8.onnx`; `1,029,326,602` bytes total) | `%LOCALAPPDATA%\Cronista\models\canary-1b-v2\` | HTTPS + pinned revision + **exact byte size and hardcoded SHA-256** per file; mismatched `.part` files are deleted immediately |
 
-Arguments are passed directly, without a shell. The microphone and the computer's sound are read through Windows' own audio interface (WASAPI) and handed to FFmpeg through named pipes that only exist while a recording runs.
+Downloads stream to `<filename>.part` (supporting HTTP `Range` resume on interruption) and are only renamed into place after verification succeeds. Canceling a download—or switching back to **Medium-low** during a Canary download—stops the transfer immediately.
 
-## The model it downloads
+## What it stores (data at rest)
 
-Only when you choose **High** transcription quality, and only once: Cronista downloads Canary 1B v2 (NVIDIA's speech model, in istupakov's int8 ONNX export) from [huggingface.co/istupakov/canary-1b-v2-onnx](https://huggingface.co/istupakov/canary-1b-v2-onnx), at one fixed revision (`5ebc1520`), over HTTPS. The requests ask for those four files and nothing else; nothing about you or your recordings is sent. Each file must have the size and SHA-256 written in the app (`cronista/engine/stt_engine.py`) before it is used: one that does not is deleted. Choosing **Medium-low** while it downloads stops it.
+| Location | Contents | Lifecycle & Retention |
+|----------|----------|-----------------------|
+| `Videos\Cronista\<YYYY-MM-DD_HH-MM-SS>\` | One folder per recording or imported file: `recording.mp4` (**Screen + Audio**) or `recording.m4a` (**Audio only**), `transcript.srt`, `transcript.txt`, `recorder.log` (FFmpeg technical diagnostics only, never spoken words), plus on-demand exports (`transcript.docx`, `transcript.pdf`, `recording-subtitled.mp4`, or `<name>-subtitled.mp4`). While active, temporary intermediates (`screen.mp4`, `audio.m4a`, `audio-16k*.f32`, `subtitles.ass`) live in the same folder and are deleted automatically when the step finishes or is canceled. | Kept until deleted via **Delete** in the app or removed manually. Preserved across app uninstall. |
+| `%LOCALAPPDATA%\Cronista\library.db` | SQLite database (+ FTS5 index) storing each entry's UUID, title, timestamp, duration, byte size, folder path, media path, speaker labels, `kind`, full transcript, and timestamped segments (`segments_json`). | Preserved across app uninstall so user history is not lost. Delete manually to wipe history. |
+| `%LOCALAPPDATA%\Cronista\settings.json` | User preferences only: selected microphone Windows device ID, video quality, system-audio toggle, UI language, guide-seen flag, speaker labels, auto-subtitle flag, theme, transcription quality, record mode (`screen` / `audio`), live-transcription toggle, and idle model-unload timeout (`model_idle_unload_secs`). | Preserved across app uninstall. |
+| `%LOCALAPPDATA%\Cronista\models\` | Downloaded local ONNX speech models (`parakeet-tdt-0.6b-v3\` and optional `canary-1b-v2\`). Interrupted downloads leave `<file>.part` for resume. | Deleted automatically by the uninstaller (`[UninstallDelete]` in `installer/cronista.iss`). |
+| `%LOCALAPPDATA%\Cronista\runtime\` | Extracted ONNX Runtime DLLs (`onnxruntime.dll`, `onnxruntime_providers_shared.dll`), if downloaded by the app. | Not removed automatically by the current uninstaller; safe to delete manually when uninstalling. |
 
-## The window
+- **Encryption at rest:** Cronista does not encrypt recordings, transcripts, `library.db`, or `settings.json`. Access control relies on Windows user-profile NTFS permissions and OS disk encryption (e.g., BitLocker). Anyone who can read your Windows user profile can read your recordings and transcripts.
+- **In-memory model lifecycle:** Speech models load lazily on demand and are automatically unloaded from RAM after idle timeout (default 60 s) or immediately after a recording/import finishes; in **High** quality mode, Parakeet is dropped from RAM before Canary is loaded.
 
-The window shows a page that ships with the app and loads nothing from the internet. The page can call the app's 19 functions, one per action (start, stop, rename, export, and so on), and nothing else. It cannot name a file to transcribe: those come only from Windows' file dialog or from a file dropped on the window. Titles and transcripts are always shown as text, never read as HTML.
+## External programs, IPC & dynamic libraries
+
+| Component | Purpose | Invocation / Isolation | Network |
+|-----------|---------|------------------------|---------|
+| `ffmpeg.exe` | Capturing the primary display (`gfxcapture` + `h264_mf`), mixing/encoding audio, muxing `recording.mp4`, burning ASS subtitles, and probing/decoding imported media | Resolved from `<exe_dir>\ffmpeg\ffmpeg.exe`, `<exe_dir>\ffmpeg.exe`, `PATH`, or standard Windows install paths (`C:\ffmpeg`, `Program Files\ffmpeg`, WinGet, Scoop). Launched directly via `Command::new` (`argv`, no shell) with `CREATE_NO_WINDOW`. | None |
+| Windows Named Pipes | Streaming raw 48 kHz WASAPI microphone and loopback audio from Cronista to `ffmpeg.exe` | Per-session pipe `\\.\pipe\cronista-<pid>-<12-hex-chars>` created with `PIPE_ACCESS_OUTBOUND \| FILE_FLAG_FIRST_PIPE_INSTANCE \| PIPE_REJECT_REMOTE_CLIENTS` (single instance, local clients only, closed when recording stops). | None |
+| `onnxruntime.dll` | Local CPU inference for Parakeet TDT and Canary ONNX models | Loaded dynamically (`ort` `load-dynamic`) from the first match in: `ORT_DYLIB_PATH` env var, `<exe_dir>`, `<exe_dir>\runtime`, `%LOCALAPPDATA%\Cronista\runtime`, or `<cwd>\.venv\Lib\site-packages\onnxruntime\capi`. | None |
+| `explorer.exe` | **Show in folder** and revealing exported `.docx`, `.pdf`, or subtitled video files | Launched directly via `Command::new("explorer")` with `/select,` and the target path (no shell). | None |
+| Default OS media player / folder handler | **Play** media and **Open recordings folder** | Launched via `cmd /C start "" <path>` on Windows (`CREATE_NO_WINDOW`) or `xdg-open` on Linux. | Whatever the user's chosen player does |
+| Windows Clipboard & File Dialog | **Copy text** and **Transcribe a file** | Native Win32 APIs in-process via `arboard` and `rfd` (no `clip.exe` subprocess). | None |
 
 ## Verify a download
 
-Each release lists the SHA-256 of its installer, and has it in `SHA256SUMS.txt`. Compare it with the file you downloaded before you run it:
+Every GitHub Release publishes `SHA256SUMS.txt` alongside `Cronista-Setup-<version>.exe` and `Cronista-<version>-win64-portable.zip`. Verify the file hash before running it:
 
 ```powershell
-Get-FileHash .\Cronista-Setup-*.exe -Algorithm SHA256
+Get-FileHash .\Cronista-Setup-*.exe, .\Cronista-*-win64-portable.zip -Algorithm SHA256
 ```
 
-You can also build the installer yourself from the source: see [Build the installer](README.md#build-the-installer).
+You can also audit and build the binary and installer yourself from source—see [Build the installer](README.md#build-the-installer) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-## Known limits
+## Known limits & audit notes
 
-- **The installer is not code-signed.** Windows SmartScreen shows a warning the first time you run it. Verify the checksum, or build from source.
-- **There is no automatic update.** You install a new version by downloading it.
-- **The files are not encrypted.** See "What it stores" above.
-- **Everything on the main screen is recorded,** including notifications and any window that opens over the one you meant to show.
-- **Computer sound records everything the computer plays,** not only the call or the video you have in mind: notification sounds too.
-- **Only Windows 11 is tested.**
+- **Unsigned binaries:** Neither `Cronista.exe` nor `Cronista-Setup-*.exe` is Authenticode code-signed yet. Windows SmartScreen warns on first launch; verify the release SHA-256 checksum or compile from source.
+- **Unencrypted local storage:** Recordings, exports, `library.db`, and `settings.json` are stored in plaintext under your user profile. Enable BitLocker or OS-level disk encryption for sensitive environments.
+- **Full-screen and full-system-audio capture:** In **Screen + Audio** mode, the entire primary monitor is captured (including pop-up notifications and overlapping windows). When **Computer sound** is enabled, all system playback is captured (including notification chimes). Use **Audio only** mode when video is not needed.
+- **Model checksum coverage (`src/engine/stt.rs`):** Canary 1B v2 is pinned to commit `5ebc1520cef7b6b318b3526ad17adbfe00bc1bfc` and verified by exact size **and** SHA-256 before use. Parakeet TDT 0.6B v3 (`resolve/main`) and the ONNX Runtime Windows wheel currently verify exact byte size over HTTPS without hardcoded SHA-256 digests. In high-assurance environments, pre-stage verified local copies under `<exe_dir>\models\parakeet-tdt-0.6b-v3\` and `<exe_dir>\onnxruntime.dll` (or via `ORT_DYLIB_PATH`) so Cronista never contacts the network.
+- **Dynamic library & FFmpeg resolution:** Because `ffmpeg.exe` and `onnxruntime.dll` are resolved from the executable directory, `PATH`, or `%LOCALAPPDATA%\Cronista\runtime` (and `ORT_DYLIB_PATH` / `<cwd>\.venv`), ensure the launch directory and `PATH` are trusted, or place vetted binaries directly alongside `Cronista.exe`.
+- **Opening media via OS shell:** **Play** and **Open recordings folder** invoke `cmd /C start "" <path>` on paths stored in `library.db` or `recordings_dir()`.
+- **No automatic updates:** Updates require manually downloading and verifying a new release.
+- **Platform support:** Only Windows 11 (x64) is regularly tested.
