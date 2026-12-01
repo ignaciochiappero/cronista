@@ -10,13 +10,15 @@ use crate::engine::recorders::{pick_microphone, RecorderSettings, WindowsRecorde
 use crate::engine::session::{RecordingSession, RefinerFactory, SessionEvent};
 use crate::engine::stt::{
     canary_files, extract_ort_dlls, find_onnxruntime_lib, parakeet_files, CanaryModel,
-    LazyModelManager, ORT_WIN_WHEEL_SIZE, ORT_WIN_WHEEL_URL,
+    LazyModelManager, ORT_WIN_WHEEL_SHA256, ORT_WIN_WHEEL_SIZE, ORT_WIN_WHEEL_URL,
 };
 use crate::engine::transcript::TranscriptionSegment;
 use crate::engine::voices::{line, speakers, SOURCES};
 use crate::engine::wasapi::AudioDevice;
 use crate::export::{write_pdf, write_text_files, write_word};
-use crate::importer::{transcribe_file_sequential, ImportError};
+use crate::importer::{
+    safe_ffmpeg_input_path, transcribe_file_sequential, ImportError, MEDIA_EXTENSIONS,
+};
 use crate::language::{default_labels, default_title, language_or_default};
 use crate::library::{Library, NewRecording, RecordingDetail, RecordingSummary};
 use crate::paths::{canary_model_dir, data_dir, parakeet_model_dir, recordings_dir, runtime_dir};
@@ -29,6 +31,7 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -288,7 +291,7 @@ impl AppController {
                     "onnxruntime-win-x64.whl",
                     ORT_WIN_WHEEL_URL,
                     ORT_WIN_WHEEL_SIZE,
-                    "",
+                    ORT_WIN_WHEEL_SHA256,
                 )];
                 let res = download(
                     &rt_dir,
@@ -873,7 +876,7 @@ impl AppController {
     // --- File importing --------------------------------------------------------------------------
 
     pub fn import_files(self: &Arc<Self>, paths: Vec<PathBuf>) -> Result<usize, String> {
-        let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+        let regular_files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
         let ffmpeg = self
             .ffmpeg()
             .ok_or_else(|| "ffmpeg was not found. Install it with: winget install ffmpeg".to_string())?;
@@ -883,8 +886,15 @@ impl AppController {
                 parakeet_model_dir().display()
             ));
         }
-        if files.is_empty() {
+        if regular_files.is_empty() {
             return Err("Drop an audio or video file, not a folder.".into());
+        }
+        let files: Vec<PathBuf> = regular_files
+            .into_iter()
+            .filter(|p| is_allowed_media_path(p))
+            .collect();
+        if files.is_empty() {
+            return Err("Cronista can't read this file. It doesn't look like audio or video.".into());
         }
 
         let start_worker = {
@@ -1312,7 +1322,10 @@ impl AppController {
         if !p.exists() {
             return Err("The media file is no longer there.".into());
         }
-        open_with_default_app(p);
+        if !is_allowed_media_path(p) {
+            return Err("Unsupported media file type.".into());
+        }
+        open_media_file(p);
         Ok(())
     }
 
@@ -1322,17 +1335,17 @@ impl AppController {
             .get(id)?
             .ok_or_else(|| "Recording not found.".to_string())?;
         let target = Path::new(&rec.video_path);
-        if target.exists() {
+        if target.is_file() {
             reveal_in_explorer(target);
         } else {
-            open_with_default_app(Path::new(&rec.folder));
+            open_folder(Path::new(&rec.folder));
         }
         Ok(())
     }
 
     pub fn open_recordings_folder(&self) {
         let _ = fs::create_dir_all(&self.recordings_path);
-        open_with_default_app(&self.recordings_path);
+        open_folder(&self.recordings_path);
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
@@ -1395,13 +1408,46 @@ fn new_folder(root: &Path) -> PathBuf {
     candidate
 }
 
+/// Returns true only when `path` is an existing regular file with an allowlisted audio/video
+/// extension (defense-in-depth so `ShellExecuteW` never launches executables, scripts, or URIs).
+pub fn is_allowed_media_path(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let raw = path.to_string_lossy();
+    if raw.contains("://") {
+        return false;
+    }
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let lower = ext.to_ascii_lowercase();
+    MEDIA_EXTENSIONS.contains(&lower.as_str())
+}
+
 fn reveal_in_explorer(path: &Path) {
+    if !path.is_file() && !path.is_dir() {
+        return;
+    }
     #[cfg(windows)]
     {
-        let _ = Command::new("explorer")
-            .arg("/select,")
-            .arg(path)
-            .spawn();
+        use windows::core::HSTRING;
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+        let clean = safe_ffmpeg_input_path(path);
+        let wide = HSTRING::from(&clean);
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let pidl = ILCreateFromPathW(&wide);
+            if !pidl.is_null() {
+                let _ = SHOpenFolderAndSelectItems(pidl, None, 0);
+                ILFree(Some(pidl));
+            }
+            if hr.is_ok() {
+                CoUninitialize();
+            }
+        }
     }
     #[cfg(not(windows))]
     {
@@ -1411,17 +1457,49 @@ fn reveal_in_explorer(path: &Path) {
     }
 }
 
-fn open_with_default_app(path: &Path) {
+/// Opens a validated media file directly via OS Shell API (`ShellExecuteW`) with ZERO `cmd.exe`
+/// shell parsing — immune to `&`, `|`, `%VAR%`, `^`, quotes, and spaces in filenames.
+fn open_media_file(path: &Path) {
+    if !is_allowed_media_path(path) {
+        return;
+    }
     #[cfg(windows)]
     {
-        use crate::engine::ffmpeg_locator::configure_no_window;
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "start", ""]).arg(path);
-        configure_no_window(&mut cmd);
-        let _ = cmd.spawn();
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let clean = safe_ffmpeg_input_path(path);
+        let wide = HSTRING::from(&clean);
+        unsafe {
+            let _ = ShellExecuteW(None, w!("open"), &wide, None, None, SW_SHOWNORMAL);
+        }
     }
     #[cfg(not(windows))]
     {
         let _ = Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+/// Opens an existing local directory via OS Shell API (`ShellExecuteW`) without invoking `cmd.exe`.
+fn open_folder(dir: &Path) {
+    if !dir.is_dir() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let clean = safe_ffmpeg_input_path(dir);
+        let wide = HSTRING::from(&clean);
+        unsafe {
+            let _ = ShellExecuteW(None, w!("explore"), &wide, None, None, SW_SHOWNORMAL);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("xdg-open").arg(dir).spawn();
     }
 }

@@ -1,13 +1,13 @@
 # Third-party notices
 
-Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.0.0 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
+Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.0.1 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
 
 ## Speech models (downloaded on demand, not bundled in the installer)
 
 ### Parakeet TDT 0.6B v3
 
 - **Author & license:** NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)).
-- **Format used:** Unmodified int8 ONNX conversion by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), downloaded once on user request into `%LOCALAPPDATA%\Cronista\models\parakeet-tdt-0.6b-v3\`.
+- **Format used:** Unmodified int8 ONNX conversion by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), pinned to revision `8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce` with SHA-256 verification, downloaded once on user request into `%LOCALAPPDATA%\Cronista\models\parakeet-tdt-0.6b-v3\`.
 
 ### Canary 1B v2
 
@@ -19,7 +19,7 @@ Cronista's own source code is licensed under the **Apache License 2.0** (see [LI
 ### ONNX Runtime
 
 - **License:** MIT License ([microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)).
-- **Usage:** Loaded dynamically (`onnxruntime.dll`) via the Rust `ort` crate for CPU speech inference. If not already present locally, Cronista can download `onnxruntime-1.32.0-cp312-cp312-win_amd64.whl` from PyPI (`files.pythonhosted.org`) and extract `onnxruntime.dll` and `onnxruntime_providers_shared.dll` into `%LOCALAPPDATA%\Cronista\runtime\`.
+- **Usage:** Loaded dynamically (`onnxruntime.dll`) via the Rust `ort` crate for CPU speech inference. If not already present locally, Cronista can download `onnxruntime-1.32.0-cp312-cp312-win_amd64.whl` from PyPI (`files.pythonhosted.org`) with SHA-256 verification and extract `onnxruntime.dll` and `onnxruntime_providers_shared.dll` into `%LOCALAPPDATA%\Cronista\runtime\`.
 
 ### FFmpeg
 

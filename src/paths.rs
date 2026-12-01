@@ -56,6 +56,7 @@ pub fn parakeet_model_dir() -> PathBuf {
     if beside_exe.join("encoder-model.int8.onnx").is_file() {
         return beside_exe;
     }
+    #[cfg(debug_assertions)]
     if let Ok(cwd) = env::current_dir() {
         let in_cwd = cwd.join(&rel);
         if in_cwd.join("encoder-model.int8.onnx").is_file() {

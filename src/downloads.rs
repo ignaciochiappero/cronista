@@ -194,7 +194,7 @@ where
                 "Downloading the model failed ({e}). Check the connection and try again."
             ))
         })?;
-        if have > file.size || (!file.sha256.is_empty() && actual_sha != file.sha256) {
+        if have > file.size || file.sha256.is_empty() || actual_sha != file.sha256 {
             let _ = fs::remove_file(&part);
             return Err(DownloadError::Failed(
                 "The downloaded model is not the expected one. Try again.".to_string(),

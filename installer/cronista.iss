@@ -6,7 +6,7 @@
 ; (Videos\Cronista) and the history (%LOCALAPPDATA%\Cronista) stay, since they are the user's.
 
 #define AppName "Cronista"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 
 [Setup]
 AppId={{6F0B2C8E-3D7A-4E1F-9A5B-2C4D8E6F1A30}
@@ -43,5 +43,6 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Cronista.exe"; Tasks: desktop
 Filename: "{app}\Cronista.exe"; Description: "Open Cronista"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Canary, downloaded the first time high quality is chosen: about 1 GB that is the app's, not the user's.
+; Downloaded local speech models and ONNX Runtime DLLs (user recordings and history stay).
 Type: filesandordirs; Name: "{localappdata}\Cronista\models"
+Type: filesandordirs; Name: "{localappdata}\Cronista\runtime"

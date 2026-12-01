@@ -884,3 +884,167 @@ fn test_real_ffmpeg_probe_and_decode_audio() {
     assert!((sample_count as i64 - 32_000).abs() < 400);
     assert!((last_sec - 2.0).abs() < 0.1);
 }
+
+// =================================================================================================
+// 13. Security hardening regression tests (v1.0.1)
+// =================================================================================================
+
+#[test]
+fn test_security_play_extension_allowlist_and_injection_filenames() {
+    use cronista::controller::is_allowed_media_path;
+
+    let dir = TempDir::new().unwrap();
+    // Legitimate media filenames containing shell metacharacters (&, |, commas, spaces) are allowed
+    // because Cronista v1.0.1 invokes ShellExecuteW / SHOpenFolderAndSelectItems directly (never cmd.exe).
+    for ok_name in [
+        "test&notepad&x.mp4",
+        "clip,with,commas & (1).m4a",
+        "-leading-dash&calc.wav",
+        "UPPERCASE.MKV",
+    ] {
+        let p = dir.path().join(ok_name);
+        fs::write(&p, b"dummy").unwrap();
+        assert!(is_allowed_media_path(&p), "expected allowed media file: {ok_name}");
+    }
+
+    // Executables, scripts, shortcuts, playlists, URIs, and directories must NEVER be allowed.
+    for bad_name in [
+        "payload.exe",
+        "script.bat",
+        "script.cmd",
+        "script.ps1",
+        "shortcut.lnk",
+        "script.vbs",
+        "playlist.m3u8",
+        "noext",
+    ] {
+        let p = dir.path().join(bad_name);
+        fs::write(&p, b"dummy").unwrap();
+        assert!(!is_allowed_media_path(&p), "expected blocked non-media file: {bad_name}");
+    }
+
+    assert!(!is_allowed_media_path(dir.path()));
+    assert!(!is_allowed_media_path(std::path::Path::new("https://example.com/video.mp4")));
+    assert!(!is_allowed_media_path(&dir.path().join("does-not-exist.mp4")));
+}
+
+#[test]
+fn test_security_subtitles_filename_sanitization() {
+    use cronista::subtitles::safe_subtitled_filename;
+
+    assert_eq!(safe_subtitled_filename("test&notepad&x"), "test&notepad&x-subtitled.mp4");
+    assert_eq!(safe_subtitled_filename("-malicious-flag"), "malicious-flag-subtitled.mp4");
+    assert_eq!(safe_subtitled_filename("---...---"), "video-subtitled.mp4");
+    assert_eq!(safe_subtitled_filename("../../etc/passwd"), "etc_passwd-subtitled.mp4");
+    assert!(!safe_subtitled_filename("../../etc/passwd").contains(".."));
+    assert_eq!(safe_subtitled_filename(r"a\b:c*d?e|f"), "a_b_c_d_e_f-subtitled.mp4");
+    assert_eq!(safe_subtitled_filename(""), "video-subtitled.mp4");
+    let out = safe_subtitled_filename("a".repeat(200).as_str());
+    assert!(out.ends_with("-subtitled.mp4"));
+    assert!(out.len() <= 120);
+    assert!(!out.starts_with('-'));
+}
+
+#[test]
+fn test_security_all_remote_files_have_pinned_commits_and_sha256() {
+    use cronista::engine::stt::{canary_files, parakeet_files, ORT_WIN_WHEEL_SHA256, ORT_WIN_WHEEL_URL};
+
+    let is_sha256 = |s: &str| s.len() == 64 && s.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+
+    assert!(ORT_WIN_WHEEL_URL.starts_with("https://files.pythonhosted.org/"));
+    assert!(is_sha256(ORT_WIN_WHEEL_SHA256));
+
+    for file in parakeet_files().into_iter().chain(canary_files()) {
+        assert!(file.url.starts_with("https://huggingface.co/"), "non-HTTPS URL: {}", file.url);
+        assert!(
+            !file.url.contains("/resolve/main/"),
+            "unpinned mutable branch URL: {}",
+            file.url
+        );
+        assert!(file.size > 0, "zero size for {}", file.name);
+        assert!(is_sha256(&file.sha256), "missing/invalid SHA-256 for {}", file.name);
+    }
+}
+
+#[test]
+fn test_security_downloads_rejects_empty_or_mismatched_sha256() {
+    let dir = TempDir::new().unwrap();
+    let payload = b"hello world payload".to_vec();
+
+    let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+    let addr = server.server_addr().to_ip().unwrap();
+    let p_srv = payload.clone();
+    let srv_handle = Arc::clone(&server);
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let Ok(req) = srv_handle.recv() else { break };
+            let _ = req.respond(tiny_http::Response::from_data(p_srv.clone()));
+        }
+    });
+
+    // Empty SHA-256 must fail and delete the .part file
+    let files_empty = vec![RemoteFile::new(
+        "model.bin",
+        format!("http://{addr}/model.bin"),
+        payload.len() as u64,
+        "",
+    )];
+    let res = download_with_chunk(dir.path(), &files_empty, 4096, |_, _| {}, || false, 10);
+    assert!(matches!(res, Err(DownloadError::Failed(_))));
+    assert!(!dir.path().join("model.bin").exists());
+    assert!(!dir.path().join("model.bin.part").exists());
+
+    // Wrong SHA-256 must also fail and delete the .part file
+    let files_bad = vec![RemoteFile::new(
+        "model.bin",
+        format!("http://{addr}/model.bin"),
+        payload.len() as u64,
+        "0".repeat(64),
+    )];
+    let res2 = download_with_chunk(dir.path(), &files_bad, 4096, |_, _| {}, || false, 10);
+    assert!(matches!(res2, Err(DownloadError::Failed(_))));
+    assert!(!dir.path().join("model.bin").exists());
+    assert!(!dir.path().join("model.bin.part").exists());
+}
+
+#[test]
+fn test_security_ffmpeg_blocks_network_protocols_and_handles_special_filenames() {
+    let Some(ffmpeg) = cronista::engine::ffmpeg_locator::find_ffmpeg() else {
+        return;
+    };
+    let dir = TempDir::new().unwrap();
+
+    // 1. Real audio files with `&` and leading `-` decode cleanly without flag/shell injection.
+    for fname in ["test&notepad&x.wav", "-dash&calc.wav"] {
+        let wav = dir.path().join(fname);
+        let status = std::process::Command::new(&ffmpeg)
+            .args([
+                "-v", "error", "-y", "-f", "lavfi",
+                "-i", "sine=frequency=440:duration=1:sample_rate=16000",
+            ])
+            .arg(&wav)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let info = cronista::importer::probe(&ffmpeg, &wav).unwrap();
+        assert!(info.has_audio);
+        let out = dir.path().join(format!("{fname}.f32"));
+        cronista::importer::decode_audio(&ffmpeg, &wav, &out, |_| {}, || false).unwrap();
+        assert!(fs::metadata(&out).unwrap().len() > 0);
+    }
+
+    // 2. Malicious HLS playlist disguised as .mp4 pointing to an HTTP URL must be blocked by
+    //    `-protocol_whitelist file` (never makes a network request or succeeds).
+    let fake_hls = dir.path().join("evil.mp4");
+    fs::write(
+        &fake_hls,
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nhttp://127.0.0.1:1/secret.ts\n#EXT-X-ENDLIST\n",
+    )
+    .unwrap();
+    let res = cronista::importer::probe(&ffmpeg, &fake_hls);
+    assert!(
+        res.is_err(),
+        "FFmpeg must reject HLS playlists referencing http:// under -protocol_whitelist file"
+    );
+}

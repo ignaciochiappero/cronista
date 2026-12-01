@@ -92,9 +92,34 @@ pub fn read_report(report: &str) -> Result<MediaInfo, ImportError> {
     })
 }
 
+/// Converts a filesystem path into an absolute local path safe to pass after FFmpeg `-i`:
+/// - Resolves relative paths so leading `-` or protocol-like prefixes cannot be misparsed.
+/// - Strips Windows `\\?\` verbatim prefixes (`\\?\UNC\` -> `\\`, `\\?\C:\` -> `C:\`) that FFmpeg rejects.
+pub fn safe_ffmpeg_input_path(path: &Path) -> String {
+    let abs = fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        }
+    });
+    let s = abs.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.into_owned()
+    }
+}
+
 pub fn probe(ffmpeg: &str, path: &Path) -> Result<MediaInfo, ImportError> {
+    let safe_input = safe_ffmpeg_input_path(path);
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-nostdin", "-i"]).arg(path);
+    cmd.args(["-hide_banner", "-nostdin", "-protocol_whitelist", "file", "-i"])
+        .arg(&safe_input);
     configure_no_window(&mut cmd);
     let out = cmd
         .output()
@@ -114,14 +139,18 @@ where
     P: FnMut(f64),
     S: Fn() -> bool,
 {
+    let safe_input = safe_ffmpeg_input_path(path);
+    let safe_target = safe_ffmpeg_input_path(target);
     let args: Vec<String> = vec![
         "-hide_banner".into(),
         "-nostdin".into(),
         "-loglevel".into(),
         "error".into(),
         "-y".into(),
+        "-protocol_whitelist".into(),
+        "file,pipe".into(),
         "-i".into(),
-        path.to_string_lossy().into_owned(),
+        safe_input,
         "-map".into(),
         "0:a:0".into(),
         "-vn".into(),
@@ -137,7 +166,7 @@ where
         "pipe:1".into(),
         "-stats_period".into(),
         "0.25".into(),
-        target.to_string_lossy().into_owned(),
+        safe_target,
     ];
 
     let res = run_with_progress(ffmpeg, &args, None, &mut progress, &stopped);

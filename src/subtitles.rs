@@ -83,6 +83,37 @@ pub fn ass_document(
     out
 }
 
+/// Sanitizes a file stem into a safe single-segment filename `<stem>-subtitled.mp4`
+/// (prevents path traversal, leading `-` FFmpeg flag injection, and invalid Windows characters).
+pub fn safe_subtitled_filename(stem: &str) -> String {
+    let mut clean: String = stem
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => ' ',
+            _ => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    while clean.contains("..") {
+        clean = clean.replace("..", "_");
+    }
+    clean = clean
+        .trim_start_matches(['-', '.', '_', ' '])
+        .trim_end_matches(['.', ' '])
+        .chars()
+        .take(100)
+        .collect();
+    let base = if clean.is_empty() || !clean.chars().any(|c| c.is_alphanumeric()) {
+        "video"
+    } else {
+        clean.as_str()
+    };
+    format!("{base}-subtitled.mp4")
+}
+
 pub fn burn_subtitles<P>(
     ffmpeg: &str,
     folder: &Path,
@@ -115,8 +146,8 @@ where
                 .and_then(|s| s.to_str())
                 .unwrap_or("video");
             (
-                src.to_string_lossy().into_owned(),
-                format!("{stem}-subtitled.mp4"),
+                crate::importer::safe_ffmpeg_input_path(src),
+                safe_subtitled_filename(stem),
                 "scale=trunc(iw/2)*2:trunc(ih/2)*2,",
                 vec!["-c:a", "aac", "-b:a", "160k"],
                 vec![],
@@ -139,6 +170,8 @@ where
         "-loglevel".into(),
         "error".into(),
         "-y".into(),
+        "-protocol_whitelist".into(),
+        "file,pipe".into(),
         "-i".into(),
         video,
         "-map".into(),
@@ -170,7 +203,7 @@ where
         "pipe:1".into(),
         "-stats_period".into(),
         "0.5".into(),
-        output_name.clone(),
+        format!("./{output_name}"),
     ]);
 
     let run_res = run_with_progress(ffmpeg, &args, Some(folder), progress, || false);

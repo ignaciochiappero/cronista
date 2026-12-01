@@ -50,28 +50,45 @@ pub fn canary_files() -> Vec<RemoteFile> {
 }
 
 const PARAKEET_BASE: &str =
-    "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main";
+    "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce";
 
 pub const ORT_WIN_WHEEL_URL: &str =
     "https://files.pythonhosted.org/packages/a9/3e/27039badc39a1b01628b6b40b1ff1bf4a886e6dfb2f311c483606b7c86f7/onnxruntime-1.32.0-cp312-cp312-win_amd64.whl";
 pub const ORT_WIN_WHEEL_SIZE: u64 = 16_698_767;
+pub const ORT_WIN_WHEEL_SHA256: &str =
+    "efe7456952c243a05a53d5b8732953625144642c2f3989094277f6217f0c0c40";
 
 pub fn parakeet_files() -> Vec<RemoteFile> {
     vec![
-        RemoteFile::new("config.json", format!("{PARAKEET_BASE}/config.json"), 97, ""),
-        RemoteFile::new("vocab.txt", format!("{PARAKEET_BASE}/vocab.txt"), 93_939, ""),
-        RemoteFile::new("nemo128.onnx", format!("{PARAKEET_BASE}/nemo128.onnx"), 139_764, ""),
+        RemoteFile::new(
+            "config.json",
+            format!("{PARAKEET_BASE}/config.json"),
+            97,
+            "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466",
+        ),
+        RemoteFile::new(
+            "vocab.txt",
+            format!("{PARAKEET_BASE}/vocab.txt"),
+            93_939,
+            "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        ),
+        RemoteFile::new(
+            "nemo128.onnx",
+            format!("{PARAKEET_BASE}/nemo128.onnx"),
+            139_764,
+            "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+        ),
         RemoteFile::new(
             "decoder_joint-model.int8.onnx",
             format!("{PARAKEET_BASE}/decoder_joint-model.int8.onnx"),
             18_202_004,
-            "",
+            "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
         ),
         RemoteFile::new(
             "encoder-model.int8.onnx",
             format!("{PARAKEET_BASE}/encoder-model.int8.onnx"),
             652_183_999,
-            "",
+            "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
         ),
     ]
 }
@@ -85,7 +102,7 @@ pub fn extract_ort_dlls(zip_path: &Path, dest_dir: &Path) -> Result<(), String> 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("zip entry failed: {e}"))?;
         let name = entry.name().to_string();
-        if let Some(fname) = name.rsplit('/').next() {
+        if let Some(fname) = name.rsplit(['/', '\\']).next() {
             if fname.eq_ignore_ascii_case("onnxruntime.dll")
                 || fname.eq_ignore_ascii_case("onnxruntime_providers_shared.dll")
             {
@@ -130,7 +147,8 @@ pub fn find_onnxruntime_lib() -> Option<PathBuf> {
             return Some(c);
         }
     }
-    // Check if an existing Python `.venv` inside the repo has onnxruntime's DLL
+    // Only check a local `.venv` in debug/development builds (never load DLLs from CWD in release).
+    #[cfg(debug_assertions)]
     if let Ok(cwd) = std::env::current_dir() {
         let venv_dll = cwd
             .join(".venv")
