@@ -26,7 +26,7 @@ regex = "1"
 unicode-normalization = "0.1"
 ureq = "2"
 sha2 = "0.10"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 printpdf = "0.7"
 rfd = "0.15"
 arboard = "3"
