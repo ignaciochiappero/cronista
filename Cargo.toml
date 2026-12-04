@@ -27,7 +27,7 @@ unicode-normalization = "0.1"
 ureq = "2"
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-printpdf = "0.7"
+printpdf = "0.12"
 rfd = "0.15"
 arboard = "3"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
