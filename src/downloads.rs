@@ -84,6 +84,14 @@ where
     download_with_chunk(folder, files, DEFAULT_CHUNK, progress, stopped, timeout_secs)
 }
 
+/// Returns true only when `name` is a single safe filename with no path traversal or drive/ADS colon.
+pub fn is_safe_download_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['/', '\\', ':', '\0'])
+        && !name.contains("..")
+        && name != "."
+}
+
 pub fn download_with_chunk<P, S>(
     folder: &Path,
     files: &[RemoteFile],
@@ -96,6 +104,20 @@ where
     P: FnMut(u64, u64),
     S: Fn() -> bool,
 {
+    for file in files {
+        if !is_safe_download_name(&file.name) {
+            return Err(DownloadError::Failed(
+                "Invalid download filename.".to_string(),
+            ));
+        }
+        #[cfg(not(debug_assertions))]
+        if !file.url.starts_with("https://") {
+            return Err(DownloadError::Failed(
+                "Insecure download URL rejected (HTTPS required).".to_string(),
+            ));
+        }
+    }
+
     fs::create_dir_all(folder).map_err(|e| {
         DownloadError::Failed(format!(
             "Downloading the model failed ({e}). Check the connection and try again."
@@ -139,6 +161,13 @@ where
                 )));
             }
         };
+
+        #[cfg(not(debug_assertions))]
+        if !resp.get_url().starts_with("https://") {
+            return Err(DownloadError::Failed(
+                "Insecure redirect rejected (HTTPS required).".to_string(),
+            ));
+        }
 
         if have > 0 && resp.status() != 206 {
             have = 0;

@@ -1,0 +1,50 @@
+name: CI & Security Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly security audit of Cargo.lock against RustSec advisories
+    - cron: "0 9 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-lint:
+    name: Build, Test & Clippy (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run test suite (including security regression tests)
+        run: cargo test --verbose
+
+      - name: Run Clippy lints
+        run: cargo clippy --all-targets
+
+      - name: Verify release build compiles cleanly
+        run: cargo build --release
+
+  security-audit:
+    name: RustSec Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Audit Cargo.lock against RustSec Advisory Database
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap10 rescap">
+
+  <!--
+    Replace Name and Publisher with the exact values assigned by Microsoft Partner Center
+    under Product management -> Product identity (or pass -IdentityName and -Publisher to msix/build-msix.ps1).
+  -->
+  <Identity
+      Name="__PARTNER_CENTER_IDENTITY_NAME__"
+      Publisher="__PARTNER_CENTER_PUBLISHER__"
+      Version="1.0.2.0"
+      ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Cronista</DisplayName>
+    <PublisherDisplayName>Ignacio Chiappero</PublisherDisplayName>
+    <Description>Lightweight native Rust screen and audio recorder with 100% local, offline speech-to-text transcription (English and Spanish).</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Resources>
+    <Resource Language="en-US" />
+    <Resource Language="es-ES" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <!-- Required for native Win32 desktop recording: WASAPI loopback, DXGI/gfxcapture, and bundled LGPL ffmpeg.exe -->
+    <rescap:Capability Name="runFullTrust" />
+    <!-- Used only when the user explicitly requests the one-time SHA-256 verified speech model download -->
+    <Capability Name="internetClient" />
+    <!-- Used strictly during active recording sessions initiated by the user -->
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+
+  <Applications>
+    <Application
+        Id="Cronista"
+        Executable="Cronista.exe"
+        EntryPoint="Windows.FullTrustApplication"
+        uap10:RuntimeBehavior="packagedClassicApp"
+        uap10:TrustLevel="mediumIL">
+      <uap:VisualElements
+          DisplayName="Cronista"
+          Description="Local screen &amp; audio recorder with offline live transcription"
+          BackgroundColor="#0b0c0f"
+          Square150x150Logo="Assets\Square150x150Logo.png"
+          Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+            Wide310x150Logo="Assets\Wide310x150Logo.png"
+            Square71x71Logo="Assets\Square71x71Logo.png"
+            ShortName="Cronista">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0b0c0f" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+</Package>

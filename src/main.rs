@@ -14,7 +14,22 @@ fn load_app_icon() -> Option<egui::IconData> {
     })
 }
 
+/// Restricts Windows implicit DLL resolution to the application directory and System32,
+/// eliminating current-working-directory (CWD) and `PATH` DLL preloading attacks.
+#[cfg(windows)]
+fn harden_dll_search_order() {
+    use windows::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+    };
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    harden_dll_search_order();
+
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--benchmark-ram") {
         let ram = current_ram_mb();

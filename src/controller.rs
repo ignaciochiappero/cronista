@@ -1141,7 +1141,7 @@ impl AppController {
         self.library.set_label(id, source, &cleaned)?;
         let updated = self.library.get(id)?.unwrap_or(rec);
         let folder = Path::new(&updated.folder);
-        if folder.is_dir() {
+        if self.is_managed_recording_folder(&updated.folder) && folder.is_dir() {
             let names = speakers(&updated.segments, Some(&updated.labels));
             let _ = write_text_files(&updated.segments, folder, names.as_ref());
         }
@@ -1184,6 +1184,9 @@ impl AppController {
             .library
             .get(id)?
             .ok_or_else(|| "Recording not found.".to_string())?;
+        if !self.is_managed_recording_folder(&rec.folder) {
+            return Err("Recording folder is outside the Cronista recordings directory.".into());
+        }
         let lang = language_or_default(language.or(self.load_settings().language.as_deref()));
         let mut merged = default_labels(Some(lang));
         for (k, v) in &rec.labels {
@@ -1231,11 +1234,18 @@ impl AppController {
         if !rec.has_video() {
             return Err("This file has no pictures to put the subtitles on.".into());
         }
+        if !self.is_managed_recording_folder(&rec.folder) {
+            return Err("Recording folder is outside the Cronista recordings directory.".into());
+        }
         let ffmpeg = self
             .ffmpeg()
             .ok_or_else(|| "ffmpeg was not found. Install it with: winget install ffmpeg".to_string())?;
-        if !Path::new(&rec.video_path).exists() {
+        let video_p = Path::new(&rec.video_path);
+        if !video_p.exists() {
             return Err("The video file is no longer there.".into());
+        }
+        if !is_allowed_media_path(video_p) {
+            return Err("Unsupported media file type.".into());
         }
 
         {
@@ -1337,7 +1347,7 @@ impl AppController {
         let target = Path::new(&rec.video_path);
         if target.is_file() {
             reveal_in_explorer(target);
-        } else {
+        } else if self.is_managed_recording_folder(&rec.folder) {
             open_folder(Path::new(&rec.folder));
         }
         Ok(())
@@ -1348,16 +1358,22 @@ impl AppController {
         open_folder(&self.recordings_path);
     }
 
+    /// Returns true only when `folder` resolves (after canonicalization) to an immediate child
+    /// directory of `self.recordings_path` (`Videos\Cronista`). Protects exports, subtitle writes,
+    /// label updates, and deletions against database tampering or path traversal.
+    fn is_managed_recording_folder(&self, folder: &str) -> bool {
+        is_direct_child_dir(Path::new(folder), &self.recordings_path)
+    }
+
     pub fn delete(&self, id: &str) -> Result<(), String> {
         let Some(rec) = self.library.get(id)? else {
             return Ok(());
         };
-        if let (Ok(folder), Ok(root)) = (
-            fs::canonicalize(&rec.folder),
-            fs::canonicalize(&self.recordings_path),
-        ) {
-            if folder.parent() == Some(root.as_path()) && folder.exists() {
-                let _ = fs::remove_dir_all(&folder);
+        if self.is_managed_recording_folder(&rec.folder) {
+            if let Ok(folder) = fs::canonicalize(&rec.folder) {
+                if folder.exists() {
+                    let _ = fs::remove_dir_all(&folder);
+                }
             }
         }
         self.library.delete(id)?;
@@ -1408,14 +1424,39 @@ fn new_folder(root: &Path) -> PathBuf {
     candidate
 }
 
+/// Returns true only when `folder` canonicalizes to an immediate child directory of `root`.
+pub fn is_direct_child_dir(folder: &Path, root: &Path) -> bool {
+    match (fs::canonicalize(folder), fs::canonicalize(root)) {
+        (Ok(f), Ok(r)) => f.is_dir() && f.parent() == Some(r.as_path()),
+        _ => false,
+    }
+}
+
 /// Returns true only when `path` is an existing regular file with an allowlisted audio/video
-/// extension (defense-in-depth so `ShellExecuteW` never launches executables, scripts, or URIs).
+/// extension and no URI scheme or NTFS Alternate Data Stream (`:`) suffix (defense-in-depth so
+/// `ShellExecuteW` never launches executables, scripts, ADS streams, or URIs).
 pub fn is_allowed_media_path(path: &Path) -> bool {
     if !path.is_file() {
         return false;
     }
     let raw = path.to_string_lossy();
     if raw.contains("://") {
+        return false;
+    }
+    // Reject NTFS Alternate Data Streams (e.g. `evil.exe:video.mp4`): only a leading Windows
+    // drive colon (`C:\...`) or verbatim prefix (`\\?\C:\...`) is permitted.
+    let without_drive = raw
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&raw);
+    let after_drive = if without_drive.len() >= 2
+        && without_drive.as_bytes()[0].is_ascii_alphabetic()
+        && without_drive.as_bytes()[1] == b':'
+    {
+        &without_drive[2..]
+    } else {
+        without_drive
+    };
+    if after_drive.contains(':') {
         return false;
     }
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {

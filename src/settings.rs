@@ -164,5 +164,12 @@ pub fn save_settings_patch(path: &Path, patch: Map<String, Value>) -> std::io::R
     }
     let text = serde_json::to_string(&Value::Object(merged))
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-    fs::write(path, text)
+    // Atomic write via sibling temp file so a crash mid-write cannot corrupt settings.json.
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, &text)?;
+    if fs::rename(&tmp, path).is_err() {
+        fs::write(path, &text)?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
 }

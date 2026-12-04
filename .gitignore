@@ -8,3 +8,12 @@ target/
 build-log.txt
 *.log
 .claude/
+.atl/
+msix/out/
+msix/layout/
+*.msix
+*.appx
+*.appxsym
+*.pfx
+*.cer
+*.pvk

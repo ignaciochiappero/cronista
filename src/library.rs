@@ -157,7 +157,10 @@ impl Library {
     }
 
     fn connect(&self) -> Result<Connection, String> {
-        Connection::open(&self.path).map_err(|e| format!("open sqlite failed: {e}"))
+        let conn = Connection::open(&self.path).map_err(|e| format!("open sqlite failed: {e}"))?;
+        // Overwrite deleted transcript pages with zeros immediately on disk, and enforce FK integrity.
+        let _ = conn.execute_batch("PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;");
+        Ok(conn)
     }
 
     pub fn add(&self, rec: &NewRecording) -> Result<String, String> {

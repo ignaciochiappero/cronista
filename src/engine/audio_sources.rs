@@ -164,13 +164,35 @@ unsafe impl Send for NamedPipeWriter {}
 #[cfg(windows)]
 impl NamedPipeWriter {
     pub fn new(buffer_bytes: u32) -> Result<Self, String> {
-        use windows::core::HSTRING;
-        use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows::core::{w, HSTRING};
+        use windows::Win32::Foundation::{BOOL, HLOCAL, INVALID_HANDLE_VALUE, LocalFree};
+        use windows::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
         use windows::Win32::Storage::FileSystem::{
             FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_OUTBOUND,
         };
         use windows::Win32::System::Pipes::{
             CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+        };
+
+        // Explicit DACL: grant access ONLY to the current process owner (OW) and SYSTEM (SY),
+        // blocking all other local users and sandboxed/AppContainer processes from connecting.
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("D:(A;;GA;;;OW)(A;;GA;;;SY)"),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+            .map_err(|e| format!("ConvertStringSecurityDescriptorToSecurityDescriptorW failed: {e}"))?;
+        }
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: BOOL(0),
         };
 
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -185,9 +207,12 @@ impl NamedPipeWriter {
                 buffer_bytes,
                 0,
                 0,
-                None,
+                Some(&sa),
             )
         };
+        unsafe {
+            let _ = LocalFree(HLOCAL(sd.0));
+        }
         if handle == INVALID_HANDLE_VALUE {
             return Err(format!(
                 "CreateNamedPipeW failed: {}",

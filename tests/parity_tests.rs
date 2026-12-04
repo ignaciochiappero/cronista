@@ -1048,3 +1048,85 @@ fn test_security_ffmpeg_blocks_network_protocols_and_handles_special_filenames()
         "FFmpeg must reject HLS playlists referencing http:// under -protocol_whitelist file"
     );
 }
+
+#[test]
+fn test_security_ads_and_folder_containment() {
+    use cronista::controller::{is_allowed_media_path, is_direct_child_dir};
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Cronista");
+    let child = root.join("2026-12-04_18-00-00");
+    let grandchild = child.join("nested");
+    let sibling = dir.path().join("OtherFolder");
+    fs::create_dir_all(&grandchild).unwrap();
+    fs::create_dir_all(&sibling).unwrap();
+
+    assert!(is_direct_child_dir(&child, &root));
+    assert!(!is_direct_child_dir(&root, &root));
+    assert!(!is_direct_child_dir(&grandchild, &root));
+    assert!(!is_direct_child_dir(&sibling, &root));
+    assert!(!is_direct_child_dir(dir.path(), &root));
+    assert!(!is_direct_child_dir(&root.join("missing"), &root));
+
+    // Reject NTFS Alternate Data Stream syntax (`evil.exe:video.mp4` or `real.mp4:stream.mp4`)
+    let real_mp4 = child.join("real.mp4");
+    fs::write(&real_mp4, b"ok").unwrap();
+    assert!(is_allowed_media_path(&real_mp4));
+    let ads_like = std::path::PathBuf::from(format!("{}:stream.mp4", real_mp4.display()));
+    assert!(!is_allowed_media_path(&ads_like));
+}
+
+#[test]
+fn test_security_download_filename_traversal_rejected() {
+    use cronista::downloads::is_safe_download_name;
+
+    assert!(is_safe_download_name("encoder-model.int8.onnx"));
+    assert!(is_safe_download_name("onnxruntime-win-x64.whl"));
+    for bad in ["", ".", "..", "../evil.dll", r"..\evil.dll", "a/b.onnx", r"a\b.onnx", "foo:ads"] {
+        assert!(!is_safe_download_name(bad), "expected rejected download name: {bad}");
+    }
+
+    let dir = TempDir::new().unwrap();
+    let files = vec![RemoteFile::new(
+        "../escape.dll",
+        "http://127.0.0.1:1/escape.dll",
+        10,
+        "a".repeat(64),
+    )];
+    let res = download_with_chunk(dir.path(), &files, 4096, |_, _| {}, || false, 5);
+    assert!(matches!(res, Err(DownloadError::Failed(_))));
+}
+
+#[test]
+fn test_security_sqlite_secure_delete_zeroes_deleted_transcript() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("library.db");
+    let lib = Library::open(&db_path).unwrap();
+    let secret = "TOP_SECRET_CONFIDENTIAL_MEETING_PHRASE_99887766";
+    let id = lib
+        .add(&NewRecording {
+            title: "Board Meeting".into(),
+            created_at: "2026-12-04T18:00:00".into(),
+            duration_seconds: 10.0,
+            size_bytes: 1024,
+            folder: dir.path().join("rec1").to_string_lossy().into_owned(),
+            video_path: dir.path().join("rec1").join("recording.mp4").to_string_lossy().into_owned(),
+            transcript: secret.into(),
+            segments: vec![TranscriptionSegment::new(0.0, 5.0, secret, Some("mic".into()))],
+            labels: HashMap::new(),
+            kind: "recording".into(),
+        })
+        .unwrap();
+
+    // Before delete: secret exists in the database file
+    let before = fs::read(&db_path).unwrap();
+    assert!(before.windows(secret.len()).any(|w| w == secret.as_bytes()));
+
+    // After delete: PRAGMA secure_delete = ON must overwrite the deleted pages with zeros
+    assert!(lib.delete(&id).unwrap());
+    let after = fs::read(&db_path).unwrap();
+    assert!(
+        !after.windows(secret.len()).any(|w| w == secret.as_bytes()),
+        "deleted transcript bytes must be zeroed out on disk by PRAGMA secure_delete = ON"
+    );
+}

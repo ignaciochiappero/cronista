@@ -124,6 +124,9 @@ pub fn extract_ort_dlls(zip_path: &Path, dest_dir: &Path) -> Result<(), String> 
 
 /// Locates `onnxruntime.dll` (Windows) or `libonnxruntime.so` (Linux) for `ort` `load-dynamic`.
 pub fn find_onnxruntime_lib() -> Option<PathBuf> {
+    // Allow `ORT_DYLIB_PATH` override only in debug/development builds; release builds
+    // load strictly from trusted install/AppData locations to prevent env-var DLL injection.
+    #[cfg(debug_assertions)]
     if let Ok(p) = std::env::var("ORT_DYLIB_PATH") {
         let pb = PathBuf::from(p);
         if pb.is_file() {

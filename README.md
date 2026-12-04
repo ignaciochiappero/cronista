@@ -19,11 +19,11 @@ Cronista records your main screen, your microphone and the sound of your compute
 
 ## Install
 
-Download **Cronista-Setup-1.0.1.exe** (or the portable zip) from the [Releases page](https://github.com/ignaciochiappero/cronista/releases/latest) and run it. It installs for your user only, without administrator rights, and adds a Start menu shortcut.
+Download **Cronista-Setup-1.0.2.exe** (or the portable zip) from the [Releases page](https://github.com/ignaciochiappero/cronista/releases/latest) and run it. It installs for your user only, without administrator rights, and adds a Start menu shortcut.
 
-Starting in **v1.0.0**, Cronista is a **native Rust application** (`egui`/`eframe`, single ~12 MB executable, ~150 MB idle RAM, zero Chromium/WebView2). On first launch, a 1-click setup downloads the speech model (Parakeet TDT 0.6B v3 int8) and ONNX Runtime to `%LOCALAPPDATA%\Cronista`; FFmpeg is discovered automatically on `PATH` (`winget install ffmpeg`).
+Starting in **v1.0.0**, Cronista is a **native Rust application** (`egui`/`eframe`, single ~12 MB executable, ~150 MB idle RAM, zero Chromium/WebView2). On first launch, a 1-click setup downloads the speech model (Parakeet TDT 0.6B v3 int8) and ONNX Runtime to `%LOCALAPPDATA%\Cronista` (both pinned and SHA-256 verified); FFmpeg is discovered automatically on `PATH` (`winget install ffmpeg`).
 
-The installer is not code-signed yet, so Windows SmartScreen warns about it: choose **More info**, then **Run anyway**. [SECURITY.md](SECURITY.md) says what the app records, where it keeps it, and how to check your download.
+The GitHub installer is not code-signed yet, so Windows SmartScreen warns about it: choose **More info**, then **Run anyway**. See [SECURITY.md](SECURITY.md) for the full security & audit specification, [PRIVACY.md](PRIVACY.md) for the privacy policy, and [msix/STORE-SUBMISSION.md](msix/STORE-SUBMISSION.md) for Microsoft Store MSIX packaging.
 
 ## First steps
 
@@ -76,21 +76,18 @@ A transcribed file gets a folder there too, with its `transcript.srt` and `trans
 
 ## How it is put together
 
-| Piece | What it does | Comes from |
-|---|---|---|
-| `cronista/engine/recorders.py` | Two FFmpeg processes: the screen (Windows.Graphics.Capture, hardware H.264 through Media Foundation) and the audio (the microphone and the computer's sound, mixed for the file and side by side as two channels for the model); put together in `recording.mp4` when it stops | the recorder spike |
-| `cronista/engine/audio_sources.py`, `wasapi.py` | The microphone and the computer's sound (loopback of the default playback device) through WASAPI, kept gapless on the QPC clock and handed to FFmpeg through named pipes (FFmpeg has no WASAPI input) | new; COM interfaces from pycaw |
-| `cronista/engine/session.py` | One recording: the processes, the audio's start at the screen's first frame, live transcription of each source while it runs, the final pass when it stops | the spike's `spike.py` |
-| `cronista/engine/voices.py` | Who said it: each phrase's source, the labels, and the microphone's echoes of the computer, left out | new |
-| `cronista/engine/voice_activity.py`, `local_agreement.py` | Phrase detection and steady live text | bavel |
-| `cronista/engine/final_pass.py` | The saved transcript, in pause-aligned chunks of about 90 s, skipping the silent ones | the spike, plus chunking |
-| `cronista/importer.py` | A dropped file: what FFmpeg reports on it (length, sound, pictures), its first audio stream decoded to 16 kHz, and the final pass over it in 30 s chunks whose lines are shown as they come | new; the drop, as in escriba's launcher |
-| `cronista/engine/canary_pass.py`, `cronista/downloads.py` | High quality: Canary writes the final pass again in pieces of up to 24 s cut in the pauses (on 2 minutes in one go it looped), told the language by Parakeet's words (left to itself it assumes English and translates), and its words take the times of Parakeet's they stand for (onnx-asr gives Canary none); a piece it gets wrong keeps Parakeet's. Its model is downloaded once, resumable, each file checked against its SHA-256 | new |
-| `cronista/library.py` | History with full-text search (SQLite FTS5) | escriba's `database.py` |
-| `cronista/export.py`, `language.py` | SRT, plain text, Word, and PDF (reportlab, with Segoe UI embedded), headed in the page's language, with who said what | escriba's `document.py`, plus the PDF |
-| `cronista/subtitles.py` | The subtitled copy: the transcript as ASS, drawn by FFmpeg's libass and re-encoded on the graphics card | new |
-| `cronista/app_api.py`, `app.py`, `ui/index.html` | The window (pywebview) and its page, with the guide and both languages | escriba's launcher |
-| `cronista/linux/portal_recorder.py` | Linux recorder through the desktop portal and GStreamer | tested in WSL only |
+| Module | What it does |
+|---|---|
+| `src/engine/recorders.rs`, `ffmpeg_locator.rs` | Screen + Audio (`gfxcapture` + hardware `h264_mf` + audio mux into `recording.mp4`) and Audio-only (`recording.m4a`) via direct `Command::new` FFmpeg invocations (`CREATE_NO_WINDOW`, no shell) |
+| `src/engine/audio_sources.rs`, `wasapi.rs` | Native Win32 WASAPI microphone + system loopback audio kept gapless on the QPC clock and streamed over owner-only local named pipes (`D:(A;;GA;;;OW)(A;;GA;;;SY)`) |
+| `src/engine/session.rs` | Orchestrates recording processes, QPC start gate, live VAD/STT while recording, and the sequential low-RAM final pass when stopping |
+| `src/engine/stt.rs`, `canary_pass.rs`, `final_pass.rs` | Native ONNX Runtime (`ort`) inference for Parakeet TDT 0.6B v3 and optional Canary 1B v2 with pure-Rust Mel extraction (`rustfft`) and lazy idle RAM unloading |
+| `src/engine/voice_activity.rs`, `local_agreement.rs`, `voices.rs`, `transcript.rs` | Voice activity segmentation, steady live text stabilization, speaker echo suppression, and SRT/text formatting |
+| `src/importer.rs`, `downloads.rs` | Dropped/selected media decoding (`-protocol_whitelist file` / `file,pipe`) and resumable HTTPS-only model downloads with mandatory SHA-256 verification |
+| `src/library.rs`, `settings.rs`, `paths.rs` | SQLite + FTS5 history (`PRAGMA secure_delete = ON`, parameterized queries), atomic `settings.json`, and standard Windows/MSIX storage paths |
+| `src/export.rs`, `subtitles.rs`, `language.rs` | Pure-Rust `.srt`, `.txt`, `.docx` (OOXML XML-escaped), `.pdf` (embedded Segoe UI), and burned-in ASS subtitled copies |
+| `src/controller.rs`, `src/ui/*`, `src/main.rs` | Native GPU UI (`eframe`/`egui`), Win32 Shell APIs (`ShellExecuteW`, `SHOpenFolderAndSelectItems`), DLL search-order hardening (`SetDefaultDllDirectories`), and path-containment guards |
+| `msix/`, `installer/cronista.iss` | Microsoft Store MSIX packaging kit (`AppxManifest.xml`, Store PNG assets, `build-msix.ps1`) and Inno Setup per-user installer |
 
 ### Sound and picture together
 
