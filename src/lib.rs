@@ -8,4 +8,5 @@ pub mod library;
 pub mod paths;
 pub mod settings;
 pub mod subtitles;
+pub mod timeline;
 pub mod ui;

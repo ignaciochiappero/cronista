@@ -3,6 +3,7 @@ pub mod canary_pass;
 pub mod ffmpeg_locator;
 pub mod final_pass;
 pub mod local_agreement;
+pub mod preview;
 pub mod recorders;
 pub mod session;
 pub mod stt;

@@ -7,9 +7,11 @@ use crate::engine::final_pass::{
     SpeechModel,
 };
 use crate::engine::transcript::TranscriptionSegment;
+use crate::engine::recorders::SPEAKERS_NAME;
+use crate::engine::voices::{drop_echoes, SOURCES};
 use regex::Regex;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use thiserror::Error;
@@ -132,6 +134,22 @@ pub fn decode_audio<P, S>(
     ffmpeg: &str,
     path: &Path,
     target: &Path,
+    progress: P,
+    stopped: S,
+) -> Result<(), ImportError>
+where
+    P: FnMut(f64),
+    S: Fn() -> bool,
+{
+    decode_audio_stream(ffmpeg, path, 0, target, progress, stopped)
+}
+
+/// Decodes audio stream number `stream` of `path` to 16 kHz mono f32 at `target`.
+pub fn decode_audio_stream<P, S>(
+    ffmpeg: &str,
+    path: &Path,
+    stream: usize,
+    target: &Path,
     mut progress: P,
     stopped: S,
 ) -> Result<(), ImportError>
@@ -152,7 +170,7 @@ where
         "-i".into(),
         safe_input,
         "-map".into(),
-        "0:a:0".into(),
+        format!("0:a:{stream}"),
         "-vn".into(),
         "-sn".into(),
         "-dn".into(),
@@ -281,18 +299,102 @@ where
     })
 }
 
-/// Memory-efficient two-stage file transcription:
-/// 1. Decodes audio to `audio-16k.f32`.
-/// 2. Acquires Parakeet (`acquire_parakeet`) and runs Stage 1 over all chunks.
+/// One audio stream to transcribe, tagged with the speaker source it belongs to
+/// (`mic` / `computer` for Cronista recordings, `None` for imported files).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub input: PathBuf,
+    /// Audio stream index inside `input` (`0:a:<stream>`).
+    pub stream: usize,
+    pub source: Option<String>,
+}
+
+/// What to transcribe when a saved item is transcribed again: each speaker's own sound if the
+/// recording kept it (see [`SPEAKERS_NAME`]), otherwise the media itself, labelled with its
+/// previous speaker when there was only one.
+pub fn tracks_for_retranscription(
+    media: &Path,
+    folder: &Path,
+    old_segments: &[TranscriptionSegment],
+) -> Vec<Track> {
+    let speakers = folder.join(SPEAKERS_NAME);
+    if speakers.is_file() {
+        return SOURCES
+            .iter()
+            .enumerate()
+            .map(|(stream, source)| Track {
+                input: speakers.clone(),
+                stream,
+                source: Some((*source).to_string()),
+            })
+            .collect();
+    }
+    let mut sources = old_segments.iter().map(|s| s.source.as_deref());
+    let first = sources.next().flatten();
+    let only = if sources.all(|s| s == first) { first } else { None };
+    vec![Track {
+        input: media.to_path_buf(),
+        stream: 0,
+        source: only.map(String::from),
+    }]
+}
+
+/// Zeroes every sample of a 16 kHz-style f32 file outside the `keep` ranges (seconds), in
+/// place. The final pass skips silent chunks, so skipped parts cost nothing and transcript
+/// times still match the original media.
+pub fn silence_outside(path: &Path, keep: &[(f64, f64)], sample_rate: usize) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    let total = (fs::metadata(path)?.len() / 4) as usize;
+    let to_sample = |t: f64| ((t.max(0.0) * sample_rate as f64).round() as usize).min(total);
+    let mut gaps = Vec::new();
+    let mut cursor = 0;
+    for &(a, b) in keep {
+        let (a, b) = (to_sample(a), to_sample(b));
+        if a > cursor {
+            gaps.push((cursor, a));
+        }
+        cursor = cursor.max(b);
+    }
+    if cursor < total {
+        gaps.push((cursor, total));
+    }
+
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    let zeros = vec![0u8; 64 * 1024];
+    for (a, b) in gaps {
+        file.seek(SeekFrom::Start(a as u64 * 4))?;
+        let mut left = (b - a) * 4;
+        while left > 0 {
+            let n = left.min(zeros.len());
+            file.write_all(&zeros[..n])?;
+            left -= n;
+        }
+    }
+    file.flush()
+}
+
+fn decoded_seconds(path: &Path) -> f64 {
+    fs::metadata(path)
+        .map(|m| m.len() as f64 / 4.0 / SAMPLE_RATE as f64)
+        .unwrap_or(0.0)
+}
+
+/// Memory-efficient two-stage transcription of one or more tracks:
+/// 1. Decodes each track to `audio-16k-<n>.f32` and silences what `keep` leaves out.
+/// 2. Acquires Parakeet (`acquire_parakeet`) and runs Stage 1 over every track.
 /// 3. Drops Parakeet (`on_release_parakeet`) BEFORE loading Canary via `acquire_refiner`.
 /// 4. If a refiner is returned, runs Stage 2 over the saved chunks, then drops the refiner.
-/// Peak RAM stays bounded by `max(Parakeet, Canary)` instead of `Parakeet + Canary`!
-pub fn transcribe_file_sequential<A, R, F, P, L, S>(
+///
+/// Peak RAM stays bounded by `max(Parakeet, Canary)` instead of `Parakeet + Canary`.
+/// `keep = None` transcribes everything. Segments carry each track's source.
+#[allow(clippy::too_many_arguments)]
+pub fn transcribe_tracks_sequential<A, R, F, P, L, S>(
     acquire_parakeet: A,
     on_release_parakeet: R,
     acquire_refiner: Option<F>,
     ffmpeg: &str,
-    path: &Path,
+    tracks: &[Track],
+    keep: Option<&[(f64, f64)]>,
     folder: &Path,
     mut progress: P,
     mut lines: L,
@@ -306,114 +408,166 @@ where
     L: FnMut(&[TranscriptionSegment]),
     S: Fn() -> bool,
 {
-    let info = probe(ffmpeg, path)?;
+    let Some(first) = tracks.first() else {
+        return Err(ImportError::Failed("There is nothing to transcribe.".to_string()));
+    };
+    let info = probe(ffmpeg, &first.input)?;
     if !info.has_audio {
         return Err(ImportError::Failed(
             "This file has no sound to transcribe.".to_string(),
         ));
     }
 
-    let audio = folder.join(AUDIO_NAME);
-    progress("reading", 0.0, info.duration);
-    if let Err(err) = decode_audio(
-        ffmpeg,
-        path,
-        &audio,
-        |secs| progress("reading", secs, info.duration.max(secs)),
-        &stopped,
-    ) {
-        let _ = fs::remove_file(&audio);
-        return Err(err);
+    let audio: Vec<PathBuf> = (0..tracks.len())
+        .map(|i| folder.join(format!("audio-16k-{i}.f32")))
+        .collect();
+    let cleanup = |paths: &[PathBuf]| {
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
+    };
+
+    // Decode (and silence the skipped parts of) every track.
+    let read_total = info.duration.max(0.0) * tracks.len() as f64;
+    progress("reading", 0.0, read_total);
+    for (i, track) in tracks.iter().enumerate() {
+        let before = info.duration.max(0.0) * i as f64;
+        let res = decode_audio_stream(
+            ffmpeg,
+            &track.input,
+            track.stream,
+            &audio[i],
+            |secs| progress("reading", before + secs, read_total.max(before + secs)),
+            &stopped,
+        );
+        if let Err(err) = res {
+            cleanup(&audio);
+            return Err(err);
+        }
+        if let Some(ranges) = keep {
+            if let Err(e) = silence_outside(&audio[i], ranges, SAMPLE_RATE) {
+                cleanup(&audio);
+                return Err(ImportError::Failed(format!("Preparing the sound failed: {e}")));
+            }
+        }
     }
 
-    let total = fs::metadata(&audio)
-        .map(|m| m.len() as f64 / 4.0 / SAMPLE_RATE as f64)
-        .unwrap_or(0.0);
+    let lengths: Vec<f64> = audio.iter().map(|p| decoded_seconds(p)).collect();
+    let total: f64 = lengths.iter().sum();
     let has_refiner = acquire_refiner.is_some();
     let total_units = if has_refiner { total * 2.0 } else { total };
     progress("transcribing", 0.0, total_units);
 
-    let opts = FinalPassOptions {
+    let opts = || FinalPassOptions {
         sample_rate: SAMPLE_RATE,
         chunk_seconds: CHUNK_SECONDS,
         search_seconds: SEARCH_SECONDS,
         silence: 0.002,
     };
+    let tag = |segs: Vec<TranscriptionSegment>, source: &Option<String>| -> Vec<TranscriptionSegment> {
+        segs.into_iter()
+            .map(|s| TranscriptionSegment::new(s.start, s.end, s.text, source.clone()))
+            .collect()
+    };
 
-    // Stage 1: Parakeet only
+    // Stage 1: Parakeet over every track.
     let parakeet = match acquire_parakeet() {
         Ok(m) => m,
         Err(e) => {
-            let _ = fs::remove_file(&audio);
+            cleanup(&audio);
             return Err(ImportError::Failed(e));
         }
     };
-    let stage1 = run_parakeet_chunks_file(
-        parakeet.as_ref(),
-        &audio,
-        opts,
-        |new_segs, secs| {
-            if !new_segs.is_empty() {
-                lines(new_segs);
+    let mut raw_per_track = Vec::with_capacity(tracks.len());
+    let mut parakeet_segments = Vec::new();
+    let mut done_before = 0.0;
+    for (i, track) in tracks.iter().enumerate() {
+        let stage1 = run_parakeet_chunks_file(
+            parakeet.as_ref(),
+            &audio[i],
+            opts(),
+            |new_segs, secs| {
+                if !new_segs.is_empty() {
+                    lines(&tag(new_segs.to_vec(), &track.source));
+                }
+                progress("transcribing", done_before + secs, total_units);
+            },
+            &stopped,
+        );
+        match stage1 {
+            Ok((raw, segs)) => {
+                raw_per_track.push(raw);
+                parakeet_segments.extend(tag(segs, &track.source));
             }
-            progress("transcribing", secs, total_units);
-        },
-        &stopped,
-    );
+            Err(e) => {
+                drop(parakeet);
+                on_release_parakeet();
+                cleanup(&audio);
+                return Err(ImportError::Failed(e));
+            }
+        }
+        done_before += lengths[i];
+        if stopped() {
+            break;
+        }
+    }
     drop(parakeet);
     on_release_parakeet();
 
-    let (raw_chunks, parakeet_segments) = match stage1 {
-        Ok(res) => res,
-        Err(e) => {
-            let _ = fs::remove_file(&audio);
-            return Err(ImportError::Failed(e));
-        }
-    };
-
     if stopped() {
-        let _ = fs::remove_file(&audio);
+        cleanup(&audio);
         return Err(ImportError::Cancelled);
     }
 
-    // Stage 2: Optional Canary refinement (Parakeet is already out of RAM!)
-    let segments = if let Some(make_refiner) = acquire_refiner {
+    // Stage 2: optional Canary refinement (Parakeet is already out of RAM).
+    let mut segments = parakeet_segments;
+    if let Some(make_refiner) = acquire_refiner {
         if let Some(mut refiner_box) = make_refiner() {
-            let refiner_fn: RefinerFn<'_> = &mut *refiner_box;
-            let stage2 = refine_chunks_file(
-                &audio,
-                SAMPLE_RATE,
-                raw_chunks,
-                refiner_fn,
-                |new_segs, secs| {
-                    if !new_segs.is_empty() {
-                        lines(new_segs);
+            let mut refined = Vec::new();
+            let mut done_before = total;
+            for (i, (track, raw)) in tracks.iter().zip(raw_per_track).enumerate() {
+                let refiner_fn: RefinerFn<'_> = &mut *refiner_box;
+                let stage2 = refine_chunks_file(
+                    &audio[i],
+                    SAMPLE_RATE,
+                    raw,
+                    refiner_fn,
+                    |new_segs, secs| {
+                        if !new_segs.is_empty() {
+                            lines(&tag(new_segs.to_vec(), &track.source));
+                        }
+                        progress("transcribing", done_before + secs, total_units);
+                    },
+                    &stopped,
+                );
+                match stage2 {
+                    Ok(segs) => refined.extend(tag(segs, &track.source)),
+                    Err(e) => {
+                        cleanup(&audio);
+                        return Err(ImportError::Failed(e));
                     }
-                    progress("transcribing", total + secs, total_units);
-                },
-                &stopped,
-            );
-            drop(refiner_box);
-            let _ = fs::remove_file(&audio);
-            stage2.map_err(ImportError::Failed)?
-        } else {
-            let _ = fs::remove_file(&audio);
-            parakeet_segments
+                }
+                done_before += lengths[i];
+            }
+            segments = refined;
         }
-    } else {
-        let _ = fs::remove_file(&audio);
-        parakeet_segments
-    };
+    }
+    cleanup(&audio);
 
     if stopped() {
         return Err(ImportError::Cancelled);
     }
+    segments = if tracks.len() > 1 {
+        drop_echoes(&segments, 0.6, 1.0)
+    } else {
+        segments
+    };
 
     Ok(ImportResult {
         duration: if info.duration > 0.0 {
             info.duration
         } else {
-            total
+            lengths.iter().cloned().fold(0.0, f64::max)
         },
         has_video: info.has_video,
         segments,
