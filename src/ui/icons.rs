@@ -4,7 +4,7 @@ use crate::ui::theme::ThemePalette;
 use egui::{pos2, vec2, Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke};
 use std::f32::consts::PI;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Search,
     Folder,
@@ -29,6 +29,12 @@ pub enum Icon {
     WinRestore,
     WinClose,
     Download,
+    Retry,
+    Scissors,
+    Undo,
+    Redo,
+    Pause,
+    Skip,
 }
 
 /// Paints the exact circular Cronista logo: left coral-red semicircle + 4 clean right bars
@@ -200,6 +206,46 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for (nx, h) in [(0.18, 0.16), (0.34, 0.42), (0.50, 0.66), (0.66, 0.46), (0.82, 0.22)] {
                 painter.line_segment([pt(nx, 0.50 - h * 0.5), pt(nx, 0.50 + h * 0.5)], stroke);
             }
+        }
+        Icon::Retry | Icon::Undo | Icon::Redo => {
+            // An arc with an arrow head; Undo turns left, Redo and Retry turn right.
+            let left = icon == Icon::Undo;
+            let (from, to) = if icon == Icon::Retry { (-0.35 * PI, 1.25 * PI) } else { (0.15 * PI, 1.05 * PI) };
+            let c = if icon == Icon::Retry { pt(0.5, 0.52) } else { pt(0.5, 0.62) };
+            let r = s * if icon == Icon::Retry { 0.30 } else { 0.28 };
+            let n = 18;
+            let mut arc: Vec<Pos2> = (0..=n)
+                .map(|i| {
+                    let a = from + (to - from) * i as f32 / n as f32;
+                    let a = if left { PI - a } else { a };
+                    pos2(c.x + r * a.cos(), c.y - r * a.sin())
+                })
+                .collect();
+            if icon != Icon::Retry {
+                arc.reverse();
+            }
+            let tip = arc[arc.len() - 1];
+            let prev = arc[arc.len() - 3];
+            painter.add(Shape::line(arc, stroke));
+            let dir = (tip - prev).normalized();
+            let side = vec2(-dir.y, dir.x);
+            let head = s * 0.16;
+            painter.line_segment([tip, tip - dir * head + side * head], stroke);
+            painter.line_segment([tip, tip - dir * head - side * head], stroke);
+        }
+        Icon::Scissors => {
+            painter.circle_stroke(pt(0.30, 0.72), s * 0.12, stroke);
+            painter.circle_stroke(pt(0.70, 0.72), s * 0.12, stroke);
+            painter.line_segment([pt(0.37, 0.62), pt(0.74, 0.16)], stroke);
+            painter.line_segment([pt(0.63, 0.62), pt(0.26, 0.16)], stroke);
+        }
+        Icon::Pause => {
+            painter.line_segment([pt(0.36, 0.24), pt(0.36, 0.76)], stroke);
+            painter.line_segment([pt(0.64, 0.24), pt(0.64, 0.76)], stroke);
+        }
+        Icon::Skip => {
+            painter.circle_stroke(pt(0.50, 0.50), s * 0.34, stroke);
+            painter.line_segment([pt(0.27, 0.73), pt(0.73, 0.27)], stroke);
         }
         Icon::Check => {
             let pts = vec![pt(0.20, 0.52), pt(0.42, 0.74), pt(0.82, 0.30)];

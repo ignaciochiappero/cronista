@@ -2,7 +2,7 @@
 //! Handcrafted minimalist design matching Cronista's calm, modern studio aesthetic.
 
 use crate::controller::{
-    AppController, CanaryState, ImportProgress, ModelStatus, Phase, UiEvent,
+    AppController, CanaryState, ImportJob, ImportProgress, ModelStatus, Phase, UiEvent,
 };
 use crate::engine::recorders::QUALITIES;
 use crate::engine::stt::current_ram_mb;
@@ -16,15 +16,18 @@ use crate::ui::i18n::{strings, theme_name, tour_steps};
 use crate::ui::icons::{paint_cronista_logo, paint_icon, Icon};
 use crate::ui::theme::{apply_to_egui, palette_for, ThemePalette};
 use crate::ui::widgets::{
-    action_button, action_button_styled, dashed_import_tile, dot_matrix_loader, ghost_button,
-    paint_card_specular, paint_dashed_rect, paint_scroll_fade, paint_studio_backdrop,
-    record_button, speaker_pill, studio_waveform, toggle_pill, window_control_button,
+    action_button, action_button_styled, control_row, dashed_import_tile, dot_matrix_loader,
+    ghost_button, paint_dashed_rect, paint_scroll_fade,
+    paint_studio_backdrop, record_button, solid_button, speaker_pill, studio_waveform, toggle_pill,
+    window_control_button, CONTROL_H,
 };
 use egui::{
     pos2, vec2, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
     Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Vec2,
 };
-use std::collections::HashMap;
+use crate::ui::editor::{Editor, EditorAction, EditorTarget};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -33,6 +36,13 @@ struct LivePhrase {
     start: f64,
     text: String,
     source: String,
+}
+
+/// A transcription that was cancelled or failed, kept so it can be retried.
+struct Retry {
+    name: String,
+    job: ImportJob,
+    error: Option<String>,
 }
 
 struct Toast {
@@ -86,6 +96,10 @@ pub struct CronistaApp {
 
     importing: Option<ImportProgress>,
     import_lines: Vec<crate::engine::transcript::TranscriptionSegment>,
+    retries: Vec<Retry>,
+    pick_parts: bool,
+    editor: Option<Editor>,
+    editor_queue: VecDeque<EditorTarget>,
 
     subtitling: HashMap<String, (f64, Option<u64>)>,
 
@@ -170,6 +184,10 @@ impl CronistaApp {
             confirm_delete_open: false,
             importing: None,
             import_lines: Vec::new(),
+            retries: Vec::new(),
+            pick_parts: settings.pick_parts,
+            editor: None,
+            editor_queue: VecDeque::new(),
             subtitling: HashMap::new(),
             theme_menu_open: false,
             tour_open: !settings.tour_seen,
@@ -317,19 +335,38 @@ impl CronistaApp {
                     self.select_recording(&id);
                     self.show_toast(s.transcribed, false);
                 }
-                UiEvent::ImportCancelled { .. } => {
+                UiEvent::Retranscribed { id, .. } => {
                     self.importing = None;
                     self.import_lines.clear();
+                    self.refresh_list();
+                    self.select_recording(&id);
+                    self.show_toast(s.retranscribed, false);
+                }
+                UiEvent::ImportCancelled { name, job } => {
+                    if self.importing.as_ref().is_some_and(|i| i.name == name) {
+                        self.importing = None;
+                        self.import_lines.clear();
+                    }
+                    self.retries.push(Retry {
+                        name,
+                        job,
+                        error: None,
+                    });
                     self.show_toast(s.import_cancelled, false);
                 }
-                UiEvent::ImportError { name, message } => {
+                UiEvent::ImportError { name, message, job } => {
                     self.importing = None;
                     self.import_lines.clear();
                     let msg = if name.is_empty() {
-                        message
+                        message.clone()
                     } else {
                         format!("{name}: {message}")
                     };
+                    self.retries.push(Retry {
+                        name,
+                        job,
+                        error: Some(message),
+                    });
                     self.show_toast(msg, true);
                 }
                 UiEvent::Notice(msg) => self.show_toast(msg, false),
@@ -659,7 +696,7 @@ impl CronistaApp {
                     .show(ui, |ui| {
                         if let Some(imp) = &self.importing {
                             let pct = (imp.progress * 100.0).round() as u32;
-                            let card = Frame::new()
+                            Frame::new()
                                 .fill(p.surface2)
                                 .stroke(Stroke::new(1.0_f32, p.accent.gamma_multiply(0.45)))
                                 .corner_radius(CornerRadius::same(11))
@@ -682,9 +719,10 @@ impl CronistaApp {
                                             .desired_height(3.0),
                                     );
                                 });
-                            paint_card_specular(ui.painter(), card.response.rect, 11.0, p);
                             ui.add_space(6.0);
                         }
+
+                        self.draw_retry_cards(ui, p);
 
                         if self.items.is_empty() {
                             ui.add_space(12.0);
@@ -784,7 +822,6 @@ impl CronistaApp {
 
                             let r = resp.response.rect;
                             if selected {
-                                paint_card_specular(ui.painter(), r, 11.0, p);
                                 let bar = Rect::from_min_max(
                                     pos2(r.left() + 1.0, r.top() + 10.0),
                                     pos2(r.left() + 3.6, r.bottom() - 10.0),
@@ -829,12 +866,124 @@ impl CronistaApp {
                         .add_filter("Audio & Video", MEDIA_EXTENSIONS)
                         .pick_files()
                     {
-                        if let Err(err) = self.ctrl.import_files(files) {
-                            self.show_toast(err, true);
-                        }
+                        self.start_files(ui.ctx(), files);
                     }
                 }
             });
+    }
+
+    /// Picked or dropped files: straight to the queue, or through the editor first when the
+    /// user asked to choose parts.
+    fn start_files(&mut self, ctx: &egui::Context, files: Vec<PathBuf>) {
+        let s = strings(&self.lang);
+        if !self.pick_parts {
+            if let Err(err) = self.ctrl.import_files(files) {
+                self.show_toast(err, true);
+            }
+            return;
+        }
+        if self.phase != Phase::Idle {
+            self.show_toast(s.drop_busy_title, true);
+            return;
+        }
+        match self.ctrl.importable(files) {
+            Ok(files) => {
+                self.editor_queue.extend(files.into_iter().map(|path| EditorTarget {
+                    title: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    path,
+                    replace: None,
+                }));
+                self.open_next_editor(ctx);
+            }
+            Err(err) => self.show_toast(err, true),
+        }
+    }
+
+    fn open_next_editor(&mut self, ctx: &egui::Context) {
+        if self.editor.is_some() {
+            return;
+        }
+        let Some(target) = self.editor_queue.pop_front() else {
+            return;
+        };
+        match self.ctrl.ffmpeg() {
+            Some(ffmpeg) => self.editor = Some(Editor::open(ctx, ffmpeg, target)),
+            None => {
+                self.editor_queue.clear();
+                self.show_toast("ffmpeg was not found. Install it with: winget install ffmpeg", true);
+            }
+        }
+    }
+
+    fn draw_editor(&mut self, ui: &mut egui::Ui, p: &ThemePalette) {
+        let s = strings(&self.lang);
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let Some(action) = editor.ui(ui, p, s) else {
+            return;
+        };
+        let target = editor.target.clone();
+        self.editor = None;
+        if let EditorAction::Transcribe(keep) = action {
+            let job = ImportJob {
+                path: target.path,
+                keep,
+                replace: target.replace,
+            };
+            if let Err(err) = self.ctrl.enqueue(vec![job]) {
+                self.show_toast(err, true);
+            }
+        }
+        self.open_next_editor(ui.ctx());
+    }
+
+    /// Cancelled or failed transcriptions, each with Retry and Dismiss.
+    fn draw_retry_cards(&mut self, ui: &mut egui::Ui, p: &ThemePalette) {
+        let s = strings(&self.lang);
+        let mut retry = None;
+        let mut dismiss = None;
+        for (i, item) in self.retries.iter().enumerate() {
+            Frame::new()
+                .fill(p.surface2)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(CornerRadius::same(11))
+                .inner_margin(Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(RichText::new(&item.name).font(semibold(13.0)).color(p.text))
+                            .truncate(),
+                    );
+                    let (status, color) = match &item.error {
+                        None => (s.cancelled.to_string(), p.text2),
+                        Some(e) => (format!("{} · {e}", s.failed), p.danger),
+                    };
+                    ui.add(egui::Label::new(RichText::new(status).size(11.5).color(color)).truncate());
+                    ui.add_space(6.0);
+                    control_row(ui, |ui| {
+                        if ghost_button(ui, Some(Icon::Retry), s.retry, p, false).clicked() {
+                            retry = Some(i);
+                        }
+                        if ghost_button(ui, None, s.dismiss, p, false).clicked() {
+                            dismiss = Some(i);
+                        }
+                    });
+                });
+            ui.add_space(6.0);
+        }
+        if let Some(i) = retry {
+            let item = self.retries.remove(i);
+            if let Err(err) = self.ctrl.enqueue(vec![item.job.clone()]) {
+                self.show_toast(err, true);
+                self.retries.insert(i, item);
+            }
+        } else if let Some(i) = dismiss {
+            self.retries.remove(i);
+        }
     }
 
     fn draw_main(&mut self, ctx: &egui::Context, p: &ThemePalette) {
@@ -960,6 +1109,15 @@ impl CronistaApp {
                                 _ => {}
                             }
 
+                            if self.importing.is_some() && self.phase == Phase::Idle && self.editor.is_some() {
+                                self.draw_importing_card(ui, p);
+                                ui.add_space(12.0);
+                            }
+                            if self.editor.is_some() {
+                                self.draw_editor(ui, p);
+                                return;
+                            }
+
                             self.draw_recorder_card(ui, p);
                             ui.add_space(12.0);
 
@@ -1001,7 +1159,7 @@ impl CronistaApp {
                 Color32::from_rgba_unmultiplied(p.rec.r(), p.rec.g(), p.rec.b(), 95),
             )
         } else {
-            Stroke::new(1.0_f32, p.border_strong)
+            Stroke::new(1.0_f32, p.border)
         };
 
         let deck = Frame::new()
@@ -1208,18 +1366,11 @@ impl CronistaApp {
                         vec2(text_max_w, 94.0),
                         Layout::top_down(Align::LEFT),
                         |ui| {
-                            ui.add_space(10.0);
                             let timer_str = if self.phase == Phase::Recording {
                                 format_clock(self.elapsed_secs())
                             } else {
                                 "00:00".to_string()
                             };
-                            ui.label(
-                                RichText::new(timer_str)
-                                    .font(semibold(48.0))
-                                    .color(p.text),
-                            );
-                            ui.add_space(2.0);
                             let hint = match self.phase {
                                 Phase::Idle => {
                                     if self.importing.is_some() {
@@ -1258,6 +1409,23 @@ impl CronistaApp {
                                     None => s.hint_finishing.into(),
                                 },
                             };
+                            // Center the timecode + hint block on the 94 px record button.
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let wrap_w = ui.available_width();
+                            let (timer_h, hint_h) = ui.fonts(|f| {
+                                (
+                                    f.row_height(&semibold(48.0)),
+                                    f.layout(hint.clone(), FontId::proportional(13.0), p.text2, wrap_w)
+                                        .size()
+                                        .y,
+                                )
+                            });
+                            ui.add_space(((94.0 - timer_h - 2.0 - hint_h) * 0.5).max(0.0));
+                            ui.label(
+                                RichText::new(timer_str)
+                                    .font(semibold(48.0))
+                                    .color(p.text),
+                            );
                             ui.add(
                                 egui::Label::new(RichText::new(hint).size(13.0).color(p.text2))
                                     .wrap(),
@@ -1299,8 +1467,7 @@ impl CronistaApp {
                         ui.set_width(ui.available_width());
 
                         // Console Row 1: Microphone + Video Quality + Computer Audio
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        control_row(ui, |ui| {
 
                             let current_mic_name = self
                                 .selected_mic
@@ -1374,8 +1541,7 @@ impl CronistaApp {
                         ui.add_space(8.0);
 
                         // Console Row 2: Speaker labels + STT Quality + Live + Subtitles
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        control_row(ui, |ui| {
                             ui.label(RichText::new(s.voices).size(12.0).color(p.text3));
                             let labels = self.current_labels();
                             for (src, fg, bg) in [
@@ -1388,7 +1554,9 @@ impl CronistaApp {
                                 if self.editing_chip.as_deref() == Some(src) {
                                     let ed = ui.add(
                                         TextEdit::singleline(&mut self.chip_draft)
-                                            .desired_width(88.0),
+                                            .desired_width(88.0)
+                                            .min_size(vec2(88.0, CONTROL_H))
+                                            .vertical_align(Align::Center),
                                     );
                                     if ed.lost_focus()
                                         || ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -1443,6 +1611,9 @@ impl CronistaApp {
                                 .corner_radius(CornerRadius::same(8))
                                 .inner_margin(Margin::same(2))
                                 .show(ui, |ui| {
+                                    // 24 + 2 x 2 margin + 2 x 1 stroke = CONTROL_H
+                                    ui.spacing_mut().interact_size.y = CONTROL_H - 6.0;
+                                    ui.spacing_mut().button_padding.y = 3.0;
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 2.0;
                                         let std_active =
@@ -1555,6 +1726,13 @@ impl CronistaApp {
                                     None,
                                 );
                             }
+
+                            if toggle_pill(ui, &mut self.pick_parts, s.pick_parts, !busy, true, p)
+                                .on_hover_text(s.pick_parts_tip)
+                                .changed()
+                            {
+                                self.ctrl.save_pick_parts(self.pick_parts);
+                            }
                         });
                     });
             });
@@ -1562,8 +1740,6 @@ impl CronistaApp {
         // Track hover smoothly across the entire Studio Deck for organic LED wake-up
         self.deck_hovered = ui.rect_contains_pointer(deck.response.rect);
 
-        // Subtle studio specular top-edge sheen on the deck
-        paint_card_specular(ui.painter(), deck.response.rect, 18.0, p);
     }
 
     fn draw_importing_card(&mut self, ui: &mut egui::Ui, p: &ThemePalette) {
@@ -1640,6 +1816,7 @@ impl CronistaApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    ui.set_min_height(CONTROL_H);
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 3.6, p.rec);
                     ui.label(
@@ -1647,6 +1824,15 @@ impl CronistaApp {
                             .font(semibold(11.0))
                             .color(p.text3),
                     );
+                    if self.phase == Phase::Finishing {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if self.ctrl.finishing_cancel_requested() {
+                                ui.label(RichText::new(s.stopping).size(12.5).color(p.text3));
+                            } else if ghost_button(ui, Some(Icon::Skip), s.stop_transcribing, p, true).clicked() {
+                                self.ctrl.cancel_finishing();
+                            }
+                        });
+                    }
                 });
                 ui.add_space(10.0);
                 for ph in &self.live_phrases {
@@ -1696,9 +1882,9 @@ impl CronistaApp {
         };
         let s = strings(&self.lang);
 
-        let card = Frame::new()
+        Frame::new()
             .fill(p.surface)
-            .stroke(Stroke::new(1.0_f32, p.border_strong))
+            .stroke(Stroke::new(1.0_f32, p.border))
             .corner_radius(CornerRadius::same(18))
             .inner_margin(Margin::symmetric(24, 22))
             .show(ui, |ui| {
@@ -1831,6 +2017,15 @@ impl CronistaApp {
                             Err(e) => self.show_toast(e, true),
                         }
                     }
+                    let idle = self.phase == Phase::Idle && self.importing.is_none();
+                    if action_button(ui, Icon::Retry, s.transcribe_again, idle, None, p).clicked() && idle {
+                        self.editor_queue.push_back(EditorTarget {
+                            path: PathBuf::from(&rec.video_path),
+                            replace: Some(rec.id.clone()),
+                            title: rec.title.clone(),
+                        });
+                        self.open_next_editor(ui.ctx());
+                    }
                     if rec.has_video() {
                         let job = self.subtitling.get(&rec.id).copied();
                         let label = match job {
@@ -1932,7 +2127,6 @@ impl CronistaApp {
                     }
                 }
             });
-        paint_card_specular(ui.painter(), card.response.rect, 18.0, p);
     }
 
     fn draw_empty_state(&mut self, ui: &mut egui::Ui, p: &ThemePalette) {
@@ -2092,9 +2286,7 @@ impl CronistaApp {
                 .add_filter("Audio & Video", MEDIA_EXTENSIONS)
                 .pick_files()
             {
-                if let Err(err) = self.ctrl.import_files(files) {
-                    self.show_toast(err, true);
-                }
+                self.start_files(ui.ctx(), files);
             }
         }
     }
@@ -2213,20 +2405,7 @@ impl CronistaApp {
                             if ghost_button(ui, None, s.cancel, p, false).clicked() {
                                 self.confirm_delete_open = false;
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(s.confirm_yes)
-                                            .font(semibold(13.0))
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(p.danger)
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(8)),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
+                            if solid_button(ui, s.confirm_yes, p.danger, Color32::WHITE).clicked() {
                                 let was_file = rec.is_imported();
                                 if let Err(e) = self.ctrl.delete(&rec.id) {
                                     self.show_toast(e, true);
@@ -2275,17 +2454,7 @@ impl CronistaApp {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let next_label = if idx + 1 == steps.len() { s.done } else { s.next };
-                            let next_btn = egui::Button::new(
-                                RichText::new(next_label).font(semibold(13.0)).color(p.bg),
-                            )
-                            .fill(p.text)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(8));
-                            if ui
-                                .add(next_btn)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
+                            if solid_button(ui, next_label, p.text, p.bg).clicked() {
                                 if idx + 1 == steps.len() {
                                     self.tour_open = false;
                                     self.ctrl.save_preferences(
@@ -2375,9 +2544,7 @@ impl CronistaApp {
                 .collect()
         });
         if !dropped.is_empty() {
-            if let Err(err) = self.ctrl.import_files(dropped) {
-                self.show_toast(err, true);
-            }
+            self.start_files(ctx, dropped);
         }
 
         // Toast pill

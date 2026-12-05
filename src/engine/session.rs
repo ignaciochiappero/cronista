@@ -8,7 +8,7 @@ use crate::engine::final_pass::{
 };
 use crate::engine::local_agreement::LocalAgreement;
 use crate::engine::recorders::{
-    pick_microphone, wake_screen, PipeInputSpec, RecorderProcessSpec, RecorderSettings,
+    pick_microphone, save_speaker_tracks, wake_screen, PipeInputSpec, RecorderProcessSpec, RecorderSettings,
     WindowsRecorder, STT_SAMPLE_RATE,
 };
 use crate::engine::transcript::{tidy_text, TranscriptionSegment};
@@ -70,6 +70,8 @@ pub struct SessionResult {
     pub duration_seconds: f64,
     pub size_bytes: u64,
     pub segments: Vec<TranscriptionSegment>,
+    /// The user stopped the final pass; the media is saved, the transcript is empty.
+    pub transcription_cancelled: bool,
 }
 
 impl SessionResult {
@@ -169,6 +171,7 @@ pub struct RecordingSession {
     samples: Arc<Mutex<usize>>,
     started_at: Arc<Mutex<Option<chrono::DateTime<Local>>>>,
     stopping: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
     audio_level: Arc<AtomicU32>,
     log_state: Option<Arc<Mutex<SharedLogState>>>,
 }
@@ -202,6 +205,7 @@ impl RecordingSession {
             samples: Arc::new(Mutex::new(0)),
             started_at: Arc::new(Mutex::new(None)),
             stopping: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)),
             audio_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             log_state: None,
         }
@@ -213,6 +217,11 @@ impl RecordingSession {
 
     pub fn set_on_release_model(&mut self, cb: Box<dyn FnOnce() + Send>) {
         self.on_release_model = Some(cb);
+    }
+
+    /// Set it to stop the final pass early; the media is still saved.
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
     }
 
     pub fn start(&mut self) -> Result<(), String> {
@@ -642,6 +651,7 @@ impl RecordingSession {
         });
 
         let sample_count = *self.samples.lock().unwrap();
+        let cancel = Arc::clone(&self.cancel);
         let mut segments = Vec::new();
         if sample_count > 0 {
             let seconds = sample_count as f64 / STT_SAMPLE_RATE as f64;
@@ -676,7 +686,7 @@ impl RecordingSession {
                                     eta,
                                 });
                             },
-                            || false,
+                            || cancel.load(Ordering::Relaxed),
                         ) {
                             per_channel_chunks.push((ch, path.clone(), raw));
                             for seg in ch_segs {
@@ -700,6 +710,9 @@ impl RecordingSession {
                 let stage1_done = seconds * self.tape_paths.len() as f64;
                 let mut used_canary = false;
                 for (ch, path, raw) in per_channel_chunks {
+                    if cancel.load(Ordering::Relaxed) {
+                        break; // don't load Canary just to throw its work away
+                    }
                     let mut refiner_box = self.refiner.as_ref().and_then(|f| f());
                     let Some(refiner) = refiner_box.as_mut() else {
                         continue;
@@ -727,7 +740,7 @@ impl RecordingSession {
                                 eta,
                             });
                         },
-                        || false,
+                        || cancel.load(Ordering::Relaxed),
                     ) {
                         for seg in ch_segs {
                             segments.push(TranscriptionSegment::new(
@@ -765,7 +778,7 @@ impl RecordingSession {
                                 eta,
                             });
                         },
-                        || false,
+                        || cancel.load(Ordering::Relaxed),
                         None,
                     ) {
                         for seg in ch_segs {
@@ -786,6 +799,18 @@ impl RecordingSession {
             release();
         }
 
+        let transcription_cancelled = cancel.load(Ordering::Relaxed);
+        if transcription_cancelled {
+            segments.clear();
+        }
+        // Each speaker's own sound, so the recording can be transcribed again per speaker.
+        if sample_count > 0 && self.tape_paths.len() > 1 {
+            if let Err(err) = save_speaker_tracks(&self.recorder.ffmpeg, &self.tape_paths, &self.folder) {
+                (self.on_event)(SessionEvent::Notice {
+                    message: format!("Couldn't keep each speaker's track: {err}"),
+                });
+            }
+        }
         for path in &self.tape_paths {
             let _ = fs::remove_file(path);
         }
@@ -808,6 +833,7 @@ impl RecordingSession {
             duration_seconds,
             size_bytes,
             segments,
+            transcription_cancelled,
         };
         (self.on_event)(SessionEvent::Finished(result.clone()));
         result

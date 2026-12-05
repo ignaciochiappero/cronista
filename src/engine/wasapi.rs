@@ -14,7 +14,7 @@ mod imp {
     use windows::core::{GUID, HSTRING};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::{
-        eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice,
+        eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
         IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
         AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -290,10 +290,104 @@ mod imp {
             }
         }
     }
+
+    /// Shared-mode playback of f32 samples on the default output; Windows converts the rate
+    /// and channel count to the device's own.
+    pub struct WasapiRender {
+        client: IAudioClient,
+        render: IAudioRenderClient,
+        frames: u32,
+        channels: u16,
+    }
+
+    impl WasapiRender {
+        pub fn open_default(enumerator: &IMMDeviceEnumerator, rate: u32, channels: u16) -> Result<Self, String> {
+            unsafe {
+                let device = enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .map_err(|e| format!("No sound output: {e}"))?;
+                let client: IAudioClient = device
+                    .Activate(CLSCTX_ALL, None)
+                    .map_err(|e| format!("Activate IAudioClient failed: {e}"))?;
+                let wanted = float_format(rate, channels);
+                client
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                        BUFFER_TICKS / 5, // 200 ms: quick to stop, enough to never starve
+                        0,
+                        &wanted.Format as *const WAVEFORMATEX,
+                        None,
+                    )
+                    .map_err(|e| format!("The sound output refused the preview audio: {e}"))?;
+                let frames = client
+                    .GetBufferSize()
+                    .map_err(|e| format!("GetBufferSize failed: {e}"))?;
+                let render: IAudioRenderClient = client
+                    .GetService()
+                    .map_err(|e| format!("GetService IAudioRenderClient failed: {e}"))?;
+                Ok(Self {
+                    client,
+                    render,
+                    frames,
+                    channels,
+                })
+            }
+        }
+
+        pub fn buffer_frames(&self) -> u32 {
+            self.frames
+        }
+
+        /// Frames written but not played yet.
+        pub fn padding(&self) -> Result<u32, String> {
+            unsafe {
+                self.client
+                    .GetCurrentPadding()
+                    .map_err(|e| format!("GetCurrentPadding failed: {e}"))
+            }
+        }
+
+        /// Queues interleaved samples; at most `buffer_frames() - padding()` frames fit.
+        pub fn write(&self, samples: &[f32]) -> Result<(), String> {
+            let frames = (samples.len() / self.channels as usize) as u32;
+            if frames == 0 {
+                return Ok(());
+            }
+            unsafe {
+                let dst = self
+                    .render
+                    .GetBuffer(frames)
+                    .map_err(|e| format!("GetBuffer failed: {e}"))?;
+                ptr::copy_nonoverlapping(
+                    samples.as_ptr() as *const u8,
+                    dst,
+                    frames as usize * self.channels as usize * 4,
+                );
+                self.render
+                    .ReleaseBuffer(frames, 0)
+                    .map_err(|e| format!("ReleaseBuffer failed: {e}"))
+            }
+        }
+
+        pub fn start(&self) -> Result<(), String> {
+            unsafe { self.client.Start().map_err(|e| format!("IAudioClient::Start failed: {e}")) }
+        }
+    }
+
+    impl Drop for WasapiRender {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = self.client.Stop();
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{capture_devices, default_output_id, device_enumerator, is_active, ComGuard, WasapiStream};
+pub use imp::{
+    capture_devices, default_output_id, device_enumerator, is_active, ComGuard, WasapiRender, WasapiStream,
+};
 
 #[cfg(not(windows))]
 pub fn capture_devices() -> Result<(Vec<AudioDevice>, Option<String>), String> {

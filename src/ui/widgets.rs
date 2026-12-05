@@ -10,6 +10,23 @@ use egui::{
 };
 use std::f32::consts::TAU;
 
+/// Height of every control that can share a row: combo boxes, toggles, chips, segmented
+/// controls and ghost buttons. One height keeps them on one center line.
+pub const CONTROL_H: f32 = 30.0;
+/// Height of the bordered action buttons (Play, Folder, Copy...).
+pub const BUTTON_H: f32 = 32.0;
+
+/// Lays out a wrapping row of controls with a shared [`CONTROL_H`] row height, so labels,
+/// combo boxes, chips and toggles are all centered on the same line.
+pub fn control_row<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = CONTROL_H;
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        ui.horizontal_wrapped(add_contents).inner
+    })
+    .inner
+}
+
 /// Paints a silky GPU-interpolated radial gradient (`egui::Mesh` triangle fan) with zero hard edges.
 fn paint_radial_glow(painter: &Painter, center: Pos2, radius: f32, color: Color32, center_alpha: u8) {
     let steps = 48usize;
@@ -134,26 +151,6 @@ pub fn paint_scroll_fade(painter: &Painter, rect: Rect, bg: Color32, height: f32
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// Paints a crisp 1px top-edge specular light sheen along the top of an elevated card.
-pub fn paint_card_specular(painter: &Painter, rect: Rect, radius: f32, p: &ThemePalette) {
-    let inset = radius.max(10.0);
-    if rect.width() <= inset * 2.0 + 4.0 {
-        return;
-    }
-    let sheen = if p.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 180)
-    };
-    painter.line_segment(
-        [
-            pos2(rect.left() + inset, rect.top() + 1.0),
-            pos2(rect.right() - inset, rect.top() + 1.0),
-        ],
-        Stroke::new(1.0_f32, sheen),
-    );
-}
-
 /// Borderless ghost button with crisp icon + subtle label (used in the top header & title row).
 pub fn ghost_button(
     ui: &mut Ui,
@@ -165,7 +162,7 @@ pub fn ghost_button(
     let font = FontId::proportional(13.0);
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.text2);
     let icon_w = if icon.is_some() { 15.0 + 7.0 } else { 0.0 };
-    let size = vec2(icon_w + galley.size().x + 18.0, 30.0);
+    let size = vec2(icon_w + galley.size().x + 18.0, CONTROL_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let hovered = resp.hovered();
 
@@ -208,6 +205,20 @@ pub fn ghost_button(
         font,
         fg,
     );
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Filled dialog button (Delete, Next, Done...) with the same height as [`ghost_button`], so
+/// both sit on one line.
+pub fn solid_button(ui: &mut Ui, label: &str, fill: Color32, text: Color32) -> Response {
+    let font = FontId::new(13.0, egui::FontFamily::Name("semibold".into()));
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), text);
+    let size = vec2(galley.size().x + 28.0, CONTROL_H);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let bg = if resp.hovered() { fill.gamma_multiply(0.88) } else { fill };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(8), bg);
+    painter.text(rect.center(), Align2::CENTER_CENTER, label, font, text);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -273,7 +284,7 @@ pub fn action_button_styled(
         },
     );
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.text);
-    let size = vec2(15.0 + 7.0 + galley.size().x + 24.0, 33.0);
+    let size = vec2(15.0 + 7.0 + galley.size().x + 24.0, BUTTON_H);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let hovered = enabled && resp.hovered();
@@ -305,9 +316,6 @@ pub fn action_button_styled(
         Stroke::new(1.0_f32, border),
         egui::StrokeKind::Inside,
     );
-    if !primary {
-        paint_card_specular(painter, rect, 9.0, p);
-    }
     if let Some(pct) = progress {
         let fill_w = rect.width() * pct.clamp(0.0, 1.0);
         if fill_w > 1.0 {
@@ -346,7 +354,7 @@ pub fn toggle_pill(
 ) -> Response {
     let font = FontId::proportional(if compact { 12.5 } else { 13.0 });
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.text);
-    let h = if compact { 29.0 } else { 32.0 };
+    let h = CONTROL_H;
     let pad_l = if compact { 7.0 } else { 9.0 };
     let pad_r = if compact { 11.0 } else { 13.0 };
     let track_w = 28.0_f32;
@@ -451,7 +459,7 @@ pub fn speaker_pill(
     let font = FontId::new(12.0, egui::FontFamily::Name("semibold".into()));
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), fg);
     let pencil_w = if show_pencil { 16.0 } else { 0.0 };
-    let size = vec2(10.0 + 7.0 + 6.0 + galley.size().x + pencil_w + 10.0, 28.0);
+    let size = vec2(10.0 + 7.0 + 6.0 + galley.size().x + pencil_w + 10.0, CONTROL_H);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let hovered = enabled && resp.hovered();

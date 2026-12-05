@@ -55,6 +55,8 @@ pub struct AppSettings {
     pub live_transcription: bool,
     /// Seconds of idle time before unloading Parakeet from RAM (Kiri-style ~20MB idle footprint).
     pub model_idle_unload_secs: u64,
+    /// Open the editor to choose parts before transcribing a dropped file.
+    pub pick_parts: bool,
 }
 
 impl Default for AppSettings {
@@ -71,6 +73,7 @@ impl Default for AppSettings {
             transcription: "standard".to_string(),
             record_mode: RecordMode::ScreenAndAudio,
             live_transcription: true,
+            pick_parts: false,
             model_idle_unload_secs: 60,
         }
     }
@@ -145,6 +148,9 @@ pub fn load_settings(path: &Path) -> AppSettings {
         }
     }
     s.record_mode = RecordMode::from_str_opt(raw.get("record_mode").and_then(|v| v.as_str()));
+    if let Some(pick) = raw.get("pick_parts").and_then(|v| v.as_bool()) {
+        s.pick_parts = pick;
+    }
     if let Some(live) = raw.get("live_transcription").and_then(|v| v.as_bool()) {
         s.live_transcription = live;
     }

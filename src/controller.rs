@@ -18,7 +18,8 @@ use crate::engine::voices::{line, speakers, SOURCES};
 use crate::engine::wasapi::AudioDevice;
 use crate::export::{write_pdf, write_text_files, write_word};
 use crate::importer::{
-    safe_ffmpeg_input_path, transcribe_file_sequential, ImportError, MEDIA_EXTENSIONS,
+    safe_ffmpeg_input_path, tracks_for_retranscription, transcribe_tracks_sequential, ImportError, Track,
+    MEDIA_EXTENSIONS,
 };
 use crate::language::{default_labels, default_title, language_or_default};
 use crate::library::{Library, NewRecording, RecordingDetail, RecordingSummary};
@@ -85,6 +86,27 @@ pub struct ImportProgress {
     pub new_lines: Vec<TranscriptionSegment>,
 }
 
+/// One transcription waiting in the import queue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportJob {
+    pub path: PathBuf,
+    /// Time ranges (seconds) to transcribe; `None` transcribes everything.
+    pub keep: Option<Vec<(f64, f64)>>,
+    /// Library id of a saved item to transcribe again; its transcript is replaced on success
+    /// and left untouched on cancel or failure.
+    pub replace: Option<String>,
+}
+
+impl ImportJob {
+    pub fn file(path: PathBuf) -> Self {
+        Self {
+            path,
+            keep: None,
+            replace: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum UiEvent {
     Model(ModelStatus),
@@ -121,8 +143,11 @@ pub enum UiEvent {
     },
     Import(ImportProgress),
     Imported { id: String, name: String },
-    ImportCancelled { name: String },
-    ImportError { name: String, message: String },
+    /// A transcription the user stopped (or one still waiting when they did); `job` retries it.
+    ImportCancelled { name: String, job: ImportJob },
+    /// A saved item was transcribed again; its transcript changed.
+    Retranscribed { id: String, name: String },
+    ImportError { name: String, message: String, job: ImportJob },
     Notice(String),
     Error {
         message: String,
@@ -163,7 +188,9 @@ struct ControllerState {
     subtitles: bool,
     subtitling: HashSet<String>,
     close_when_saved: bool,
-    import_queue: VecDeque<PathBuf>,
+    import_queue: VecDeque<ImportJob>,
+    /// Stops the final pass of the recording being finished.
+    finishing_cancel: Option<Arc<AtomicBool>>,
     importing: bool,
     downloading_canary: bool,
     downloading_parakeet: bool,
@@ -207,6 +234,7 @@ impl AppController {
                 subtitling: HashSet::new(),
                 close_when_saved: false,
                 import_queue: VecDeque::new(),
+                finishing_cancel: None,
                 importing: false,
                 downloading_canary: false,
                 downloading_parakeet: false,
@@ -403,6 +431,12 @@ impl AppController {
 
     pub fn load_settings(&self) -> AppSettings {
         load_settings(&self.settings_path)
+    }
+
+    pub fn save_pick_parts(&self, on: bool) {
+        let mut patch = Map::new();
+        patch.insert("pick_parts".into(), Value::Bool(on));
+        let _ = save_settings_patch(&self.settings_path, patch);
     }
 
     pub fn save_preferences(
@@ -839,6 +873,7 @@ impl AppController {
                 return;
             }
             st.phase = Phase::Finishing;
+            st.finishing_cancel = st.session.as_ref().map(|s| s.cancel_handle());
             st.session.take()
         };
         self.emit(UiEvent::Phase(Phase::Finishing));
@@ -854,8 +889,11 @@ impl AppController {
             };
 
             let result = session.stop();
-            let names = speakers(&result.segments, Some(&labels));
-            let _ = write_text_files(&result.segments, &result.folder, names.as_ref());
+            ctrl.state.lock().unwrap().finishing_cancel = None;
+            if !result.transcription_cancelled {
+                let names = speakers(&result.segments, Some(&labels));
+                let _ = write_text_files(&result.segments, &result.folder, names.as_ref());
+            }
 
             let started = NaiveDateTime::parse_from_str(&result.started_at, "%Y-%m-%dT%H:%M:%S")
                 .unwrap_or_else(|_| Local::now().naive_local());
@@ -863,8 +901,9 @@ impl AppController {
                 RecordMode::ScreenAndAudio => "recording",
                 RecordMode::AudioOnly => "audio_recording",
             };
+            let title = default_title(started, Some(&lang));
             let new_rec = NewRecording {
-                title: default_title(started, Some(&lang)),
+                title: title.clone(),
                 created_at: result.started_at.clone(),
                 duration_seconds: result.duration_seconds,
                 size_bytes: result.size_bytes,
@@ -879,7 +918,16 @@ impl AppController {
             match ctrl.library.add(&new_rec) {
                 Ok(id) => {
                     ctrl.emit(UiEvent::Saved { id: id.clone() });
-                    if auto_sub && result.mode == RecordMode::ScreenAndAudio && result.media_path.exists() {
+                    if result.transcription_cancelled {
+                        ctrl.emit(UiEvent::ImportCancelled {
+                            name: title,
+                            job: ImportJob {
+                                path: result.media_path.clone(),
+                                keep: None,
+                                replace: Some(id),
+                            },
+                        });
+                    } else if auto_sub && result.mode == RecordMode::ScreenAndAudio && result.media_path.exists() {
                         let _ = ctrl.start_subtitling(&id, Some(&lang), false);
                     }
                 }
@@ -927,8 +975,7 @@ impl AppController {
 
     // --- File importing --------------------------------------------------------------------------
 
-    pub fn import_files(self: &Arc<Self>, paths: Vec<PathBuf>) -> Result<usize, String> {
-        let regular_files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+    fn transcription_tools(&self) -> Result<String, String> {
         let ffmpeg = self
             .ffmpeg()
             .ok_or_else(|| "ffmpeg was not found. Install it with: winget install ffmpeg".to_string())?;
@@ -938,6 +985,13 @@ impl AppController {
                 parakeet_model_dir().display()
             ));
         }
+        Ok(ffmpeg)
+    }
+
+    /// The dropped files Cronista can transcribe, or why none can.
+    pub fn importable(&self, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+        let regular_files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+        self.transcription_tools()?;
         if regular_files.is_empty() {
             return Err("Drop an audio or video file, not a folder.".into());
         }
@@ -948,15 +1002,38 @@ impl AppController {
         if files.is_empty() {
             return Err("Cronista can't read this file. It doesn't look like audio or video.".into());
         }
+        Ok(files)
+    }
 
+    pub fn import_files(self: &Arc<Self>, paths: Vec<PathBuf>) -> Result<usize, String> {
+        let files = self.importable(paths)?;
+        self.enqueue(files.into_iter().map(ImportJob::file).collect())
+    }
+
+    /// Transcribes a saved item again (only `keep` when given). The old transcript stays until
+    /// the new one is done.
+    pub fn retranscribe(self: &Arc<Self>, id: &str, keep: Option<Vec<(f64, f64)>>) -> Result<usize, String> {
+        let rec = self
+            .library
+            .get(id)?
+            .ok_or_else(|| "This recording no longer exists.".to_string())?;
+        self.enqueue(vec![ImportJob {
+            path: PathBuf::from(rec.video_path),
+            keep,
+            replace: Some(rec.id),
+        }])
+    }
+
+    /// Queues transcriptions: new files, retries, or saved items transcribed again.
+    pub fn enqueue(self: &Arc<Self>, jobs: Vec<ImportJob>) -> Result<usize, String> {
+        let ffmpeg = self.transcription_tools()?;
+        let count = jobs.len();
         let start_worker = {
             let mut st = self.state.lock().unwrap();
             if st.phase != Phase::Idle {
                 return Err("Stop the recording first, then drop the file again.".into());
             }
-            for f in &files {
-                st.import_queue.push_back(f.clone());
-            }
+            st.import_queue.extend(jobs);
             if !st.importing {
                 st.importing = true;
                 true
@@ -969,20 +1046,56 @@ impl AppController {
             let ctrl = Arc::clone(self);
             thread::spawn(move || ctrl.run_import_worker(ffmpeg));
         }
-        Ok(files.len())
+        Ok(count)
     }
 
+    /// Stops the running transcription and drops the waiting ones; each is reported as
+    /// cancelled so it can be retried.
     pub fn cancel_import(&self) {
-        let mut st = self.state.lock().unwrap();
-        st.import_queue.clear();
-        if st.importing {
-            self.import_stop.store(true, Ordering::Relaxed);
+        let waiting: Vec<ImportJob> = {
+            let mut st = self.state.lock().unwrap();
+            if st.importing {
+                self.import_stop.store(true, Ordering::Relaxed);
+            }
+            st.import_queue.drain(..).collect()
+        };
+        for job in waiting {
+            let name = self.job_name(&job);
+            self.emit(UiEvent::ImportCancelled { name, job });
         }
+    }
+
+    /// Stops the final pass of the recording being saved; the media is still kept.
+    pub fn cancel_finishing(&self) {
+        if let Some(flag) = &self.state.lock().unwrap().finishing_cancel {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the final pass was asked to stop and hasn't finished stopping yet.
+    pub fn finishing_cancel_requested(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .finishing_cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
+    fn job_name(&self, job: &ImportJob) -> String {
+        if let Some(rec) = job.replace.as_deref().and_then(|id| self.library.get(id).ok().flatten()) {
+            return rec.title;
+        }
+        job.path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string()
     }
 
     fn run_import_worker(self: Arc<Self>, ffmpeg: String) {
         loop {
-            let (path, waiting) = {
+            let (job, waiting) = {
                 let mut st = self.state.lock().unwrap();
                 let Some(next) = st.import_queue.pop_front() else {
                     st.importing = false;
@@ -992,13 +1105,41 @@ impl AppController {
                 (next, st.import_queue.len())
             };
 
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("file")
-                .to_string();
-            let folder = new_folder(&self.recordings_path);
-            let _ = fs::create_dir_all(&folder);
+            let name = self.job_name(&job);
+            let path = job.path.clone();
+            // Transcribing a saved item again works in its own folder and keeps it on failure.
+            let target = match job.replace.as_deref() {
+                Some(id) => match self.library.get(id) {
+                    Ok(Some(rec)) if Path::new(&rec.folder).is_dir() => Some(rec),
+                    _ => {
+                        self.emit(UiEvent::ImportError {
+                            name,
+                            message: "This recording or its folder no longer exists.".into(),
+                            job,
+                        });
+                        continue;
+                    }
+                },
+                None => None,
+            };
+            let (folder, tracks) = match &target {
+                Some(rec) => {
+                    let folder = PathBuf::from(&rec.folder);
+                    let tracks = tracks_for_retranscription(&path, &folder, &rec.segments);
+                    (folder, tracks)
+                }
+                None => {
+                    let folder = new_folder(&self.recordings_path);
+                    let _ = fs::create_dir_all(&folder);
+                    let tracks = vec![Track {
+                        input: path.clone(),
+                        stream: 0,
+                        source: None,
+                    }];
+                    (folder, tracks)
+                }
+            };
+            let made_folder = target.is_none();
 
             self.emit(UiEvent::Import(ImportProgress {
                 name: name.clone(),
@@ -1018,7 +1159,7 @@ impl AppController {
             let stop_flag = Arc::clone(&self.import_stop);
             let ctrl_acq = Arc::clone(&self);
             let ctrl_rel = Arc::clone(&self);
-            let res = transcribe_file_sequential(
+            let res = transcribe_tracks_sequential(
                 move || {
                     if !ctrl_acq.model_mgr.is_loaded_in_ram() {
                         ctrl_acq.emit(UiEvent::Model(ModelStatus::Loading));
@@ -1037,7 +1178,8 @@ impl AppController {
                 },
                 refiner_factory,
                 &ffmpeg,
-                &path,
+                &tracks,
+                job.keep.as_deref(),
                 &folder,
                 |stage, done, total| {
                     let share = if total > 0.0 {
@@ -1091,6 +1233,15 @@ impl AppController {
             self.release_canary();
 
             match res {
+                Ok(imported) if target.is_some() => {
+                    let rec = target.expect("checked above");
+                    let names = speakers(&imported.segments, Some(&rec.labels));
+                    let _ = write_text_files(&imported.segments, &folder, names.as_ref());
+                    match self.library.replace_transcript(&rec.id, &imported.segments) {
+                        Ok(()) => self.emit(UiEvent::Retranscribed { id: rec.id, name }),
+                        Err(message) => self.emit(UiEvent::ImportError { name, message, job }),
+                    }
+                }
                 Ok(imported) => {
                     let _ = write_text_files(&imported.segments, &folder, None);
                     let stem = path
@@ -1123,17 +1274,21 @@ impl AppController {
                         Ok(id) => self.emit(UiEvent::Imported { id, name }),
                         Err(err) => {
                             let _ = fs::remove_dir_all(&folder);
-                            self.emit(UiEvent::ImportError { name, message: err });
+                            self.emit(UiEvent::ImportError { name, message: err, job });
                         }
                     }
                 }
                 Err(ImportError::Cancelled) => {
-                    let _ = fs::remove_dir_all(&folder);
-                    self.emit(UiEvent::ImportCancelled { name });
+                    if made_folder {
+                        let _ = fs::remove_dir_all(&folder);
+                    }
+                    self.emit(UiEvent::ImportCancelled { name, job });
                 }
-                Err(ImportError::Failed(msg)) => {
-                    let _ = fs::remove_dir_all(&folder);
-                    self.emit(UiEvent::ImportError { name, message: msg });
+                Err(ImportError::Failed(message)) => {
+                    if made_folder {
+                        let _ = fs::remove_dir_all(&folder);
+                    }
+                    self.emit(UiEvent::ImportError { name, message, job });
                 }
             }
         }

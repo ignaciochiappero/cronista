@@ -62,6 +62,37 @@ pub const QUALITIES: &[&str] = &["best", "balanced", "smallest"];
 pub const STEREO_48K: &str = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
 pub const MONO_16K: &str = "aresample=16000,aformat=sample_fmts=flt:channel_layouts=mono";
 
+/// Each speaker's sound (microphone, computer) kept after a recording as its own audio stream,
+/// so the recording can be transcribed again without losing who said what.
+pub const SPEAKERS_NAME: &str = "speakers.m4a";
+
+/// Compresses the 16 kHz mono f32 speaker tapes into [`SPEAKERS_NAME`] (about 14 MB per hour
+/// per speaker), one AAC stream per tape, in tape order.
+pub fn save_speaker_tracks(ffmpeg: &str, tapes: &[std::path::PathBuf], folder: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]);
+    for tape in tapes {
+        cmd.args(["-f", "f32le", "-ar", "16000", "-ac", "1", "-i"]).arg(tape);
+    }
+    for i in 0..tapes.len() {
+        cmd.arg("-map").arg(format!("{i}:a"));
+    }
+    cmd.args(["-c:a", "aac", "-b:a", "32k"]).arg(folder.join(SPEAKERS_NAME));
+    configure_no_window(&mut cmd);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Saving the speakers' sound failed: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let _ = fs::remove_file(folder.join(SPEAKERS_NAME));
+        Err(format!(
+            "Saving the speakers' sound failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
 pub fn mix_graph() -> String {
     format!(
         "[0:a]{STEREO_48K},asplit[mic][mic_stt];[1:a]{STEREO_48K},asplit[computer][computer_stt];\

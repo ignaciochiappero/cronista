@@ -311,6 +311,23 @@ impl Library {
         Ok(())
     }
 
+    /// Swaps in a new transcript (after transcribing the item again); the search index follows.
+    pub fn replace_transcript(&self, id: &str, segments: &[TranscriptionSegment]) -> Result<(), String> {
+        let transcript = segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let segments_json = serde_json::to_string(segments).unwrap_or_else(|_| "[]".into());
+        let conn = self.connect()?;
+        conn.execute(
+            "UPDATE recordings SET transcript = ?1, segments_json = ?2 WHERE id = ?3",
+            params![transcript, segments_json, id],
+        )
+        .map_err(|e| format!("replace transcript failed: {e}"))?;
+        Ok(())
+    }
+
     pub fn rename(&self, id: &str, title: &str) -> Result<(), String> {
         let conn = self.connect()?;
         conn.execute(
