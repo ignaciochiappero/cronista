@@ -22,11 +22,9 @@
     -FfmpegLicense "C:\path\to\ffmpeg-lgpl\LICENSE.txt"
 #>
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$IdentityName,
+    [string]$IdentityName = "IgnacioChiappero.CronistaLocalTranscriber",
 
-    [Parameter(Mandatory = $true)]
-    [string]$Publisher,
+    [string]$Publisher = "CN=DEE870D0-8BAD-4976-A381-11C73D0B2022",
 
     [string]$Version = "1.0.2.0",
 
@@ -36,6 +34,8 @@ param(
     [string]$FfmpegLicense = "",
 
     [string]$OrtDir = "$env:LOCALAPPDATA\Cronista\runtime",
+
+    [string]$SdkToolsDir = "",
 
     [switch]$SkipCargoBuild,
 
@@ -47,6 +47,9 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
 function Find-WinSdkTool([string]$ToolName) {
+    if ($SdkToolsDir -and (Test-Path (Join-Path $SdkToolsDir $ToolName))) {
+        return (Join-Path $SdkToolsDir $ToolName)
+    }
     $kits = "C:\Program Files (x86)\Windows Kits\10\bin"
     if (Test-Path $kits) {
         $found = Get-ChildItem -Path $kits -Recurse -Filter $ToolName -ErrorAction SilentlyContinue |
@@ -57,7 +60,7 @@ function Find-WinSdkTool([string]$ToolName) {
     }
     $cmd = Get-Command $ToolName -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    throw "$ToolName not found. Install the Windows 10/11 SDK (winget install Microsoft.WindowsSDK.10.0.26100)."
+    throw "$ToolName not found. Install the Windows 10/11 SDK or pass -SdkToolsDir pointing to Microsoft.Windows.SDK.BuildTools\bin\<ver>\x64."
 }
 
 # 1. Verify FFmpeg is an LGPL build (no --enable-gpl or --enable-nonfree) and supports gfxcapture + h264_mf
@@ -117,13 +120,18 @@ if (Test-Path $ortShared) {
     Copy-Item -Force $ortShared (Join-Path $layout "runtime\onnxruntime_providers_shared.dll")
 }
 
-# Render AppxManifest.xml with exact Partner Center identity
-$manifestTemplate = Get-Content (Join-Path $PSScriptRoot "AppxManifest.xml") -Raw -Encoding UTF8
-$manifest = $manifestTemplate.
-    Replace("__PARTNER_CENTER_IDENTITY_NAME__", $IdentityName).
-    Replace("__PARTNER_CENTER_PUBLISHER__", $Publisher).
-    Replace('Version="1.0.2.0"', "Version=`"$Version`"")
-[System.IO.File]::WriteAllText((Join-Path $layout "AppxManifest.xml"), $manifest, (New-Object System.Text.UTF8Encoding($false)))
+# Render AppxManifest.xml with exact Partner Center identity using XML DOM
+[xml]$manifestXml = Get-Content (Join-Path $PSScriptRoot "AppxManifest.xml") -Raw -Encoding UTF8
+$manifestXml.Package.Identity.Name = $IdentityName
+$manifestXml.Package.Identity.Publisher = $Publisher
+$manifestXml.Package.Identity.Version = $Version
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$xwSettings = New-Object System.Xml.XmlWriterSettings
+$xwSettings.Encoding = $utf8NoBom
+$xwSettings.Indent = $true
+$xw = [System.Xml.XmlWriter]::Create((Join-Path $layout "AppxManifest.xml"), $xwSettings)
+$manifestXml.Save($xw)
+$xw.Close()
 
 # 5. Pack MSIX with MakeAppx.exe
 $makeAppx = Find-WinSdkTool "makeappx.exe"
