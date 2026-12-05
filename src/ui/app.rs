@@ -17,8 +17,8 @@ use crate::ui::icons::{paint_cronista_logo, paint_icon, Icon};
 use crate::ui::theme::{apply_to_egui, palette_for, ThemePalette};
 use crate::ui::widgets::{
     action_button, action_button_styled, control_row, dashed_import_tile, dot_matrix_loader,
-    ghost_button, paint_dashed_rect, paint_scroll_fade,
-    paint_studio_backdrop, record_button, solid_button, speaker_pill, studio_waveform, toggle_pill,
+    ghost_button, icon_button, keep_together, paint_dashed_rect, paint_scroll_fade, paint_studio_backdrop,
+    pill_rows, record_button, solid_button, speaker_pill, studio_waveform, toggle_pill,
     window_control_button, CONTROL_H,
 };
 use egui::{
@@ -53,6 +53,14 @@ struct Toast {
 
 fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+/// Windows narrower than this (in points), such as half of a 1920 px screen at 150% scaling,
+/// get the compact layout: icon-only header buttons, a narrower sidebar and smaller margins.
+const COMPACT_BELOW: f32 = 800.0;
+
+fn is_compact(ctx: &egui::Context) -> bool {
+    ctx.screen_rect().width() < COMPACT_BELOW
 }
 
 pub struct CronistaApp {
@@ -517,14 +525,22 @@ impl CronistaApp {
                         );
                         ui.add_space(4.0);
 
-                        if ghost_button(ui, Some(Icon::Folder), s.open_folder, p, false).clicked() {
+                        let compact = is_compact(ctx);
+                        let nav = |ui: &mut egui::Ui, icon: Icon, label: &str| {
+                            if compact {
+                                icon_button(ui, icon, label, p, false)
+                            } else {
+                                ghost_button(ui, Some(icon), label, p, false)
+                            }
+                        };
+                        if nav(ui, Icon::Folder, s.open_folder).clicked() {
                             self.ctrl.open_recordings_folder();
                         }
-                        if ghost_button(ui, Some(Icon::Help), s.help, p, false).clicked() {
+                        if nav(ui, Icon::Help, s.help).clicked() {
                             self.tour_step = 0;
                             self.tour_open = true;
                         }
-                        if ghost_button(ui, Some(Icon::Palette), s.theme, p, false).clicked() {
+                        if nav(ui, Icon::Palette, s.theme).clicked() {
                             self.theme_menu_open = !self.theme_menu_open;
                         }
                         ui.add_space(6.0);
@@ -618,7 +634,7 @@ impl CronistaApp {
     fn draw_sidebar(&mut self, ctx: &egui::Context, p: &ThemePalette) {
         let s = strings(&self.lang);
         egui::SidePanel::left("history_sidebar")
-            .exact_width(304.0)
+            .exact_width(if is_compact(ctx) { 248.0 } else { 304.0 })
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(p.surface).inner_margin(Margin::symmetric(14, 14)))
@@ -989,8 +1005,9 @@ impl CronistaApp {
     fn draw_main(&mut self, ctx: &egui::Context, p: &ThemePalette) {
         let time = ctx.input(|i| i.time);
         let is_rec = matches!(self.phase, Phase::Recording | Phase::Listening);
+        let side_margin = if is_compact(ctx) { 16 } else { 28 };
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(p.bg).inner_margin(Margin::symmetric(28, 16)))
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin::symmetric(side_margin, 16)))
             .show(ctx, |ui| {
                 // Architectural dot-grid + ambient studio aura behind the workspace
                 paint_studio_backdrop(ui.painter(), ui.max_rect().expand(28.0), p, is_rec, time);
@@ -1024,23 +1041,9 @@ impl CronistaApp {
                                         .inner_margin(Margin::symmetric(18, 14))
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
+                                            // The button goes first, against the right edge,
+                                            // so the text wraps in the space that is left.
                                             ui.horizontal(|ui| {
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        RichText::new(s.setup_title)
-                                                            .font(semibold(13.5))
-                                                            .color(p.text),
-                                                    );
-                                                    ui.add_space(2.0);
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(s.setup_body)
-                                                                .size(12.0)
-                                                                .color(p.text2),
-                                                        )
-                                                        .wrap(),
-                                                    );
-                                                });
                                                 ui.with_layout(
                                                     Layout::right_to_left(Align::Center),
                                                     |ui| {
@@ -1056,6 +1059,29 @@ impl CronistaApp {
                                                         {
                                                             self.ctrl.download_parakeet_and_runtime();
                                                         }
+                                                        ui.add_space(8.0);
+                                                        ui.with_layout(
+                                                            Layout::top_down(Align::LEFT),
+                                                            |ui| {
+                                                                ui.add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(s.setup_title)
+                                                                            .font(semibold(13.5))
+                                                                            .color(p.text),
+                                                                    )
+                                                                    .wrap(),
+                                                                );
+                                                                ui.add_space(2.0);
+                                                                ui.add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(s.setup_body)
+                                                                            .size(12.0)
+                                                                            .color(p.text2),
+                                                                    )
+                                                                    .wrap(),
+                                                                );
+                                                            },
+                                                        );
                                                     },
                                                 );
                                             });
@@ -1077,17 +1103,6 @@ impl CronistaApp {
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{} · {}% ({:.0} / {:.0} MB)",
-                                                        s.setup_downloading,
-                                                        (pct * 100.0) as u32,
-                                                        done as f64 / (1024.0 * 1024.0),
-                                                        total as f64 / (1024.0 * 1024.0)
-                                                    ))
-                                                    .font(semibold(13.0))
-                                                    .color(p.text),
-                                                );
                                                 ui.with_layout(
                                                     Layout::right_to_left(Align::Center),
                                                     |ui| {
@@ -1096,6 +1111,25 @@ impl CronistaApp {
                                                         {
                                                             self.ctrl.cancel_parakeet_download();
                                                         }
+                                                        ui.with_layout(
+                                                            Layout::left_to_right(Align::Center),
+                                                            |ui| {
+                                                                ui.add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(format!(
+                                                                            "{} · {}% ({:.0} / {:.0} MB)",
+                                                                            s.setup_downloading,
+                                                                            (pct * 100.0) as u32,
+                                                                            done as f64 / (1024.0 * 1024.0),
+                                                                            total as f64 / (1024.0 * 1024.0)
+                                                                        ))
+                                                                        .font(semibold(13.0))
+                                                                        .color(p.text),
+                                                                    )
+                                                                    .truncate(),
+                                                                );
+                                                            },
+                                                        );
                                                     },
                                                 );
                                             });
@@ -1299,6 +1333,21 @@ impl CronistaApp {
                                 }
                             }
                         };
+                        // The badge only repeats what the record button shows, so it is left
+                        // out when it does not fit beside the mode switcher.
+                        let badge_font = FontId::monospace(10.5);
+                        let badge_w = ui
+                            .painter()
+                            .layout_no_wrap(badge_txt.to_string(), badge_font.clone(), badge_fg)
+                            .size()
+                            .x
+                            + 7.0
+                            + 6.0
+                            + 2.0 * 10.0
+                            + 2.0;
+                        if ui.available_width() < badge_w {
+                            return;
+                        }
                         Frame::new()
                             .fill(badge_bg)
                             .stroke(Stroke::new(1.0_f32, p.border))
@@ -1311,9 +1360,7 @@ impl CronistaApp {
                                         ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
                                     ui.painter().circle_filled(dr.center(), 3.2, badge_dot);
                                     ui.label(
-                                        RichText::new(badge_txt)
-                                            .font(FontId::monospace(10.5))
-                                            .color(badge_fg),
+                                        RichText::new(badge_txt).font(badge_font).color(badge_fg),
                                     );
                                 });
                             });
@@ -1360,7 +1407,7 @@ impl CronistaApp {
                     let text_max_w = if show_wave {
                         (hero_avail - 94.0 - 18.0 - 216.0).max(200.0)
                     } else {
-                        (hero_avail - 94.0 - 24.0).max(200.0)
+                        (hero_avail - 94.0 - 24.0).max(120.0)
                     };
                     ui.allocate_ui_with_layout(
                         vec2(text_max_w, 94.0),
@@ -1478,7 +1525,7 @@ impl CronistaApp {
 
                             ui.add_enabled_ui(!busy, |ui| {
                                 let cb = egui::ComboBox::from_id_salt("mic_select")
-                                    .width(235.0)
+                                    .width(ui.available_width().min(235.0))
                                     .selected_text(RichText::new(current_mic_name).size(12.5))
                                     .show_ui(ui, |ui| {
                                         for m in &self.microphones {
@@ -1504,26 +1551,29 @@ impl CronistaApp {
                                     "smallest" => s.quality_smallest,
                                     _ => s.quality_balanced,
                                 };
-                                ui.add_enabled_ui(!busy, |ui| {
-                                    let cb = egui::ComboBox::from_id_salt("quality_select")
-                                        .width(116.0)
-                                        .selected_text(
-                                            RichText::new(q_label(&self.quality)).size(12.5),
-                                        )
-                                        .show_ui(ui, |ui| {
-                                            for &q in QUALITIES {
-                                                if ui
-                                                    .selectable_label(self.quality == q, q_label(q))
-                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .clicked()
-                                                {
-                                                    self.quality = q.to_string();
+                                // A combo box is a group, which a wrapping row never wraps.
+                                keep_together(ui, "quality_group", |ui| {
+                                    ui.add_enabled_ui(!busy, |ui| {
+                                        let cb = egui::ComboBox::from_id_salt("quality_select")
+                                            .width(116.0)
+                                            .selected_text(
+                                                RichText::new(q_label(&self.quality)).size(12.5),
+                                            )
+                                            .show_ui(ui, |ui| {
+                                                for &q in QUALITIES {
+                                                    if ui
+                                                        .selectable_label(self.quality == q, q_label(q))
+                                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                        .clicked()
+                                                    {
+                                                        self.quality = q.to_string();
+                                                    }
                                                 }
-                                            }
-                                        });
-                                    if !busy && cb.response.hovered() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    }
+                                            });
+                                        if !busy && cb.response.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        }
+                                    });
                                 });
                             }
 
@@ -1542,54 +1592,55 @@ impl CronistaApp {
 
                         // Console Row 2: Speaker labels + STT Quality + Live + Subtitles
                         control_row(ui, |ui| {
-                            ui.label(RichText::new(s.voices).size(12.0).color(p.text3));
+                            // Each label stays on the row of the controls it names.
                             let labels = self.current_labels();
-                            for (src, fg, bg) in [
-                                ("mic", p.mic, p.mic_bg),
-                                ("computer", p.computer, p.computer_bg),
-                            ] {
-                                if src == "computer" && !self.system_audio {
-                                    continue;
-                                }
-                                if self.editing_chip.as_deref() == Some(src) {
-                                    let ed = ui.add(
-                                        TextEdit::singleline(&mut self.chip_draft)
-                                            .desired_width(88.0)
-                                            .min_size(vec2(88.0, CONTROL_H))
-                                            .vertical_align(Align::Center),
-                                    );
-                                    if ed.lost_focus()
-                                        || ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                    {
-                                        let val = self.chip_draft.trim().to_string();
-                                        if val.is_empty() {
-                                            self.custom_labels.remove(src);
-                                        } else {
-                                            self.custom_labels.insert(src.to_string(), val);
-                                        }
-                                        self.ctrl.save_preferences(
-                                            None,
-                                            None,
-                                            Some(&self.custom_labels),
-                                            None,
-                                            None,
-                                            None,
-                                            None,
+                            keep_together(ui, "voices_group", |ui| {
+                                ui.label(RichText::new(s.voices).size(12.0).color(p.text3));
+                                for (src, fg, bg) in [
+                                    ("mic", p.mic, p.mic_bg),
+                                    ("computer", p.computer, p.computer_bg),
+                                ] {
+                                    if src == "computer" && !self.system_audio {
+                                        continue;
+                                    }
+                                    if self.editing_chip.as_deref() == Some(src) {
+                                        let ed = ui.add(
+                                            TextEdit::singleline(&mut self.chip_draft)
+                                                .desired_width(88.0)
+                                                .min_size(vec2(88.0, CONTROL_H))
+                                                .vertical_align(Align::Center),
                                         );
-                                        self.editing_chip = None;
-                                    }
-                                } else {
-                                    let name =
-                                        labels.get(src).map(|x| x.as_str()).unwrap_or(src);
-                                    if speaker_pill(ui, name, fg, bg, !busy, true).clicked() {
-                                        self.editing_chip = Some(src.to_string());
-                                        self.chip_draft = name.to_string();
+                                        if ed.lost_focus()
+                                            || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                        {
+                                            let val = self.chip_draft.trim().to_string();
+                                            if val.is_empty() {
+                                                self.custom_labels.remove(src);
+                                            } else {
+                                                self.custom_labels.insert(src.to_string(), val);
+                                            }
+                                            self.ctrl.save_preferences(
+                                                None,
+                                                None,
+                                                Some(&self.custom_labels),
+                                                None,
+                                                None,
+                                                None,
+                                                None,
+                                            );
+                                            self.editing_chip = None;
+                                        }
+                                    } else {
+                                        let name =
+                                            labels.get(src).map(|x| x.as_str()).unwrap_or(src);
+                                        if speaker_pill(ui, name, fg, bg, !busy, true).clicked() {
+                                            self.editing_chip = Some(src.to_string());
+                                            self.chip_draft = name.to_string();
+                                        }
                                     }
                                 }
-                            }
+                            });
 
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(s.transcription).size(12.0).color(p.text3));
                             let downloading =
                                 matches!(self.canary_state, CanaryState::Downloading { .. });
                             let high_text = match &self.canary_state {
@@ -1605,83 +1656,86 @@ impl CronistaApp {
                                 _ => s.high_download.to_string(),
                             };
 
-                            Frame::new()
-                                .fill(p.surface2)
-                                .stroke(Stroke::new(1.0_f32, p.border))
-                                .corner_radius(CornerRadius::same(8))
-                                .inner_margin(Margin::same(2))
-                                .show(ui, |ui| {
-                                    // 24 + 2 x 2 margin + 2 x 1 stroke = CONTROL_H
-                                    ui.spacing_mut().interact_size.y = CONTROL_H - 6.0;
-                                    ui.spacing_mut().button_padding.y = 3.0;
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 2.0;
-                                        let std_active =
-                                            self.transcription != "high" && !downloading;
-                                        if ui
-                                            .add_enabled(
-                                                !busy,
-                                                egui::Button::new(
-                                                    RichText::new(s.standard)
-                                                        .font(semibold(12.0))
-                                                        .color(if std_active {
-                                                            p.text
-                                                        } else {
-                                                            p.text3
-                                                        }),
+                            keep_together(ui, "transcription_group", |ui| {
+                                ui.label(RichText::new(s.transcription).size(12.0).color(p.text3));
+                                Frame::new()
+                                    .fill(p.surface2)
+                                    .stroke(Stroke::new(1.0_f32, p.border))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::same(2))
+                                    .show(ui, |ui| {
+                                        // 24 + 2 x 2 margin + 2 x 1 stroke = CONTROL_H
+                                        ui.spacing_mut().interact_size.y = CONTROL_H - 6.0;
+                                        ui.spacing_mut().button_padding.y = 3.0;
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 2.0;
+                                            let std_active =
+                                                self.transcription != "high" && !downloading;
+                                            if ui
+                                                .add_enabled(
+                                                    !busy,
+                                                    egui::Button::new(
+                                                        RichText::new(s.standard)
+                                                            .font(semibold(12.0))
+                                                            .color(if std_active {
+                                                                p.text
+                                                            } else {
+                                                                p.text3
+                                                            }),
+                                                    )
+                                                    .fill(if std_active {
+                                                        p.surface3
+                                                    } else {
+                                                        Color32::TRANSPARENT
+                                                    })
+                                                    .stroke(Stroke::NONE)
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .min_size(vec2(0.0, 24.0)),
                                                 )
-                                                .fill(if std_active {
-                                                    p.surface3
-                                                } else {
-                                                    Color32::TRANSPARENT
-                                                })
-                                                .stroke(Stroke::NONE)
-                                                .corner_radius(CornerRadius::same(6))
-                                                .min_size(vec2(0.0, 24.0)),
-                                            )
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            if let Ok(tr) = self.ctrl.set_transcription("standard")
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
                                             {
-                                                self.transcription = tr;
+                                                if let Ok(tr) = self.ctrl.set_transcription("standard")
+                                                {
+                                                    self.transcription = tr;
+                                                }
                                             }
-                                        }
-
-                                        let high_active =
-                                            self.transcription == "high" || downloading;
-                                        if ui
-                                            .add_enabled(
-                                                !busy && !downloading,
-                                                egui::Button::new(
-                                                    RichText::new(high_text)
-                                                        .font(semibold(12.0))
-                                                        .color(if high_active {
-                                                            p.text
-                                                        } else {
-                                                            p.text3
-                                                        }),
+    
+                                            let high_active =
+                                                self.transcription == "high" || downloading;
+                                            if ui
+                                                .add_enabled(
+                                                    !busy && !downloading,
+                                                    egui::Button::new(
+                                                        RichText::new(high_text)
+                                                            .font(semibold(12.0))
+                                                            .color(if high_active {
+                                                                p.text
+                                                            } else {
+                                                                p.text3
+                                                            }),
+                                                    )
+                                                    .fill(if high_active {
+                                                        p.surface3
+                                                    } else {
+                                                        Color32::TRANSPARENT
+                                                    })
+                                                    .stroke(Stroke::NONE)
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .min_size(vec2(0.0, 24.0)),
                                                 )
-                                                .fill(if high_active {
-                                                    p.surface3
-                                                } else {
-                                                    Color32::TRANSPARENT
-                                                })
-                                                .stroke(Stroke::NONE)
-                                                .corner_radius(CornerRadius::same(6))
-                                                .min_size(vec2(0.0, 24.0)),
-                                            )
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            match self.ctrl.set_transcription("high") {
-                                                Ok(tr) if tr == "high" => self.transcription = tr,
-                                                Ok(_) => {}
-                                                Err(e) => self.show_toast(e, true),
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
+                                            {
+                                                match self.ctrl.set_transcription("high") {
+                                                    Ok(tr) if tr == "high" => self.transcription = tr,
+                                                    Ok(_) => {}
+                                                    Err(e) => self.show_toast(e, true),
+                                                }
                                             }
-                                        }
+                                        });
                                     });
-                                });
+                            });
 
                             if toggle_pill(
                                 ui,
@@ -1765,18 +1819,7 @@ impl CronistaApp {
                             dot_matrix_loader(ui, 5, 5, 38.0, time, p.accent, p);
                         });
                     ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(&imp.name).font(semibold(14.0)).color(p.text));
-                        let pct = (imp.progress * 100.0).round() as u32;
-                        let meta = if imp.stage == "reading" {
-                            format!("Reading · {pct}%")
-                        } else if let Some(eta) = imp.eta {
-                            format!("{} / {} · ~{eta}s", format_clock(imp.done), format_clock(imp.total))
-                        } else {
-                            format!("{pct}%")
-                        };
-                        ui.label(RichText::new(meta).size(12.0).color(p.text3));
-                    });
+                    // Cancel first, against the right edge, so a long file name truncates.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ghost_button(ui, None, s.cancel, p, false).clicked() {
                             self.ctrl.cancel_import();
@@ -1784,6 +1827,23 @@ impl CronistaApp {
                         if imp.waiting > 0 {
                             ui.label(RichText::new(format!("+{}", imp.waiting)).size(12.0).color(p.text2));
                         }
+                        ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&imp.name).font(semibold(14.0)).color(p.text),
+                                )
+                                .truncate(),
+                            );
+                            let pct = (imp.progress * 100.0).round() as u32;
+                            let meta = if imp.stage == "reading" {
+                                format!("Reading · {pct}%")
+                            } else if let Some(eta) = imp.eta {
+                                format!("{} / {} · ~{eta}s", format_clock(imp.done), format_clock(imp.total))
+                            } else {
+                                format!("{pct}%")
+                            };
+                            ui.label(RichText::new(meta).size(12.0).color(p.text3));
+                        });
                     });
                 });
                 ui.add_space(10.0);
@@ -1890,51 +1950,68 @@ impl CronistaApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
 
-                // Title row (borderless clean title + ghost Rename & Delete)
+                // Title row: Delete and Rename are laid out first against the right edge, so a
+                // long title truncates instead of pushing them out of a narrow window.
                 ui.horizontal(|ui| {
-                    if self.editing_title {
-                        let resp = ui.add(
-                            TextEdit::singleline(&mut self.title_draft)
-                                .font(semibold(20.0))
-                                .desired_width((ui.available_width() - 210.0).max(160.0)),
-                        );
-                        if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            let trimmed = self.title_draft.trim().to_string();
-                            if !trimmed.is_empty() && trimmed != rec.title {
-                                match self.ctrl.rename(&rec.id, &trimmed) {
-                                    Ok(()) => {
-                                        self.show_toast(s.renamed, false);
-                                        self.refresh_list();
-                                        self.select_recording(&rec.id);
-                                    }
-                                    Err(e) => self.show_toast(e, true),
-                                }
-                            } else if trimmed.is_empty() {
-                                self.title_draft = rec.title.clone();
-                            }
-                            self.editing_title = false;
-                        }
-                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            self.title_draft = rec.title.clone();
-                            self.editing_title = false;
-                        }
-                    } else {
-                        let title_resp = ui
-                            .label(RichText::new(&rec.title).font(semibold(22.0)).color(p.text))
-                            .interact(Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if title_resp.clicked() {
-                            self.editing_title = true;
-                        }
-                    }
-
+                    ui.set_min_height(CONTROL_H);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ghost_button(ui, Some(Icon::Trash), s.delete, p, true).clicked() {
+                        // A narrow window keeps the room for the title: icons only.
+                        let compact = is_compact(ui.ctx());
+                        let action = |ui: &mut egui::Ui, icon: Icon, label: &str, danger: bool| {
+                            if compact {
+                                icon_button(ui, icon, label, p, danger)
+                            } else {
+                                ghost_button(ui, Some(icon), label, p, danger)
+                            }
+                        };
+                        if action(ui, Icon::Trash, s.delete, true).clicked() {
                             self.confirm_delete_open = true;
                         }
-                        if ghost_button(ui, Some(Icon::Pencil), s.rename, p, false).clicked() {
+                        if action(ui, Icon::Pencil, s.rename, false).clicked() {
                             self.editing_title = true;
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if self.editing_title {
+                                let resp = ui.add(
+                                    TextEdit::singleline(&mut self.title_draft)
+                                        .font(semibold(20.0))
+                                        .desired_width((ui.available_width() - 8.0).max(80.0)),
+                                );
+                                if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                    let trimmed = self.title_draft.trim().to_string();
+                                    if !trimmed.is_empty() && trimmed != rec.title {
+                                        match self.ctrl.rename(&rec.id, &trimmed) {
+                                            Ok(()) => {
+                                                self.show_toast(s.renamed, false);
+                                                self.refresh_list();
+                                                self.select_recording(&rec.id);
+                                            }
+                                            Err(e) => self.show_toast(e, true),
+                                        }
+                                    } else if trimmed.is_empty() {
+                                        self.title_draft = rec.title.clone();
+                                    }
+                                    self.editing_title = false;
+                                }
+                                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                    self.title_draft = rec.title.clone();
+                                    self.editing_title = false;
+                                }
+                            } else {
+                                let title_resp = ui
+                                    .add(
+                                        egui::Label::new(
+                                            RichText::new(&rec.title).font(semibold(22.0)).color(p.text),
+                                        )
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if title_resp.clicked() {
+                                    self.editing_title = true;
+                                }
+                            }
+                        });
                     });
                 });
 
@@ -2243,28 +2320,33 @@ impl CronistaApp {
                             + 18.0
                     })
                     .collect();
-                let total_row_w: f32 =
-                    pill_widths.iter().sum::<f32>() + gap * (fmts.len().saturating_sub(1)) as f32;
-                let (row_rect, _) =
-                    ui.allocate_exact_size(vec2(total_row_w.min(ui.available_width()), 24.0), Sense::hover());
-                let mut x = row_rect.center().x - total_row_w * 0.5;
-                for (fmt, pw) in fmts.iter().zip(pill_widths.iter()) {
-                    let r = Rect::from_min_size(pos2(x, row_rect.top()), vec2(*pw, 22.0));
-                    ui.painter().rect(
-                        r,
-                        CornerRadius::same(6),
-                        p.surface2,
-                        Stroke::new(1.0_f32, p.border),
-                        egui::StrokeKind::Inside,
+                // One centered row when it fits; centered rows of pills on a narrow window.
+                for row in pill_rows(&pill_widths, gap, ui.available_width()) {
+                    let row_w: f32 = pill_widths[row.clone()].iter().sum::<f32>()
+                        + gap * row.len().saturating_sub(1) as f32;
+                    let (row_rect, _) = ui.allocate_exact_size(
+                        vec2(row_w.min(ui.available_width()), 24.0),
+                        Sense::hover(),
                     );
-                    ui.painter().text(
-                        r.center(),
-                        egui::Align2::CENTER_CENTER,
-                        *fmt,
-                        pill_font.clone(),
-                        p.text2,
-                    );
-                    x += *pw + gap;
+                    let mut x = row_rect.center().x - row_w * 0.5;
+                    for (fmt, pw) in fmts[row.clone()].iter().zip(&pill_widths[row]) {
+                        let r = Rect::from_min_size(pos2(x, row_rect.top()), vec2(*pw, 22.0));
+                        ui.painter().rect(
+                            r,
+                            CornerRadius::same(6),
+                            p.surface2,
+                            Stroke::new(1.0_f32, p.border),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            *fmt,
+                            pill_font.clone(),
+                            p.text2,
+                        );
+                        x += *pw + gap;
+                    }
                 }
 
                 ui.add_space(8.0);

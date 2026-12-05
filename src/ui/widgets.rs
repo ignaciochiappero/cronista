@@ -27,6 +27,54 @@ pub fn control_row<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R
     .inner
 }
 
+/// Lays out `add_contents` as one unit inside a wrapping row (such as [`control_row`]): when
+/// the unit does not fit in what is left of the current row, it starts the next row instead of
+/// spilling past the right edge. A wrapping row only wraps single widgets, never a group, and
+/// one spilled group widens every card below it.
+///
+/// The unit's width is measured on the previous frame (the first frame is redrawn at once).
+pub fn keep_together<R>(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let id = ui.id().with(id_salt);
+    let last_width: Option<f32> = ui.data(|d| d.get_temp(id));
+    match last_width {
+        Some(width) => {
+            let row_started = ui.cursor().min.x > ui.max_rect().min.x + 0.5;
+            if row_started && ui.available_size_before_wrap().x < width {
+                ui.end_row();
+            }
+        }
+        None => ui.ctx().request_discard("keep_together measures its group"),
+    }
+    let inner = ui.horizontal(add_contents);
+    let width = inner.response.rect.width();
+    ui.data_mut(|d| d.insert_temp(id, width));
+    inner
+}
+
+/// Splits pills of the given `widths`, separated by `gap`, into rows no wider than `max_w`.
+/// Returns the index range of each row; a pill wider than `max_w` gets a row of its own.
+pub fn pill_rows(widths: &[f32], gap: f32, max_w: f32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut row_w = 0.0_f32;
+    for (i, w) in widths.iter().enumerate() {
+        if i > start && row_w + gap + w > max_w {
+            rows.push(start..i);
+            start = i;
+            row_w = 0.0;
+        }
+        row_w += if i > start { gap + w } else { *w };
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
+}
+
 /// Paints a silky GPU-interpolated radial gradient (`egui::Mesh` triangle fan) with zero hard edges.
 fn paint_radial_glow(painter: &Painter, center: Pos2, radius: f32, color: Color32, center_alpha: u8) {
     let steps = 48usize;
@@ -206,6 +254,37 @@ pub fn ghost_button(
         fg,
     );
     resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Square [`ghost_button`] showing only `icon`, with `label` as its tooltip. Used in the header
+/// of a narrow window, where the labelled buttons do not fit.
+pub fn icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    p: &ThemePalette,
+    danger: bool,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
+    let hovered = resp.hovered();
+    if hovered {
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(8),
+            if danger { p.danger_soft } else { p.surface2 },
+            Stroke::new(1.0_f32, if danger { p.danger.gamma_multiply(0.35) } else { p.border }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let fg = if danger {
+        p.danger
+    } else if hovered {
+        p.text
+    } else {
+        p.text2
+    };
+    paint_icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(15.0, 15.0)), icon, fg);
+    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label)
 }
 
 /// Filled dialog button (Delete, Next, Done...) with the same height as [`ghost_button`], so

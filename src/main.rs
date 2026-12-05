@@ -41,7 +41,7 @@ fn main() -> eframe::Result<()> {
         .with_title("Cronista")
         .with_decorations(false)
         .with_inner_size([1140.0, 748.0])
-        .with_min_inner_size([920.0, 600.0])
+        .with_min_inner_size([640.0, 600.0])
         .with_drag_and_drop(true);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
