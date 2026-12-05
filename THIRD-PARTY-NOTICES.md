@@ -1,6 +1,6 @@
 # Third-party notices
 
-Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.0.2 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
+Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.0.3 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
 
 ## Speech models (downloaded on demand, not bundled in the installer)
 
@@ -41,10 +41,10 @@ Direct runtime dependencies from `Cargo.toml` (resolved versions in `Cargo.lock`
 | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | `ndarray` | 0.17.2 | MIT OR Apache-2.0 |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
-| `printpdf` | 0.7.0 | MIT |
+| `printpdf` | 0.13.1 | MIT AND BSD-3-Clause |
 | `regex` | 1.13.2 | MIT OR Apache-2.0 |
 | `rfd` | 0.15.4 | MIT OR Apache-2.0 |
-| `rusqlite` (with bundled SQLite) | 0.32.1 | MIT (SQLite is Public Domain) |
+| `rusqlite` (with bundled SQLite) | 0.43.0 | MIT (SQLite is Public Domain) |
 | `rustfft` | 6.4.1 | MIT OR Apache-2.0 |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
@@ -54,7 +54,7 @@ Direct runtime dependencies from `Cargo.toml` (resolved versions in `Cargo.lock`
 | `ureq` | 2.12.1 | MIT OR Apache-2.0 |
 | `uuid` | 1.29.3 | Apache-2.0 OR MIT |
 | `windows` | 0.58.0 | MIT OR Apache-2.0 |
-| `zip` | 2.6.1 | MIT |
+| `zip` | 9.9.0 | MIT |
 
 ## Test data
 

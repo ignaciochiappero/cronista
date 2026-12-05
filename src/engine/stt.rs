@@ -101,7 +101,10 @@ pub fn extract_ort_dlls(zip_path: &Path, dest_dir: &Path) -> Result<(), String> 
     let mut extracted = false;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("zip entry failed: {e}"))?;
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("zip entry name failed: {e}"))?
+            .into_owned();
         if let Some(fname) = name.rsplit(['/', '\\']).next() {
             if fname.eq_ignore_ascii_case("onnxruntime.dll")
                 || fname.eq_ignore_ascii_case("onnxruntime_providers_shared.dll")

@@ -44,7 +44,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install prebuilt cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
       - name: Audit Cargo.lock against RustSec Advisory Database
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo audit

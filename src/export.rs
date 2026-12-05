@@ -5,10 +5,13 @@ use crate::engine::transcript::{to_srt, TranscriptionSegment};
 use crate::engine::voices::line;
 use crate::language::export_words;
 use chrono::NaiveDateTime;
-use printpdf::{BuiltinFont, Color, IndirectFontRef, Mm, PdfDocument, PdfLayerReference, Rgb};
+use printpdf::{
+    BuiltinFont, Color, Mm, Op, ParsedFont, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions,
+    Point, Pt, Rgb, TextItem,
+};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufWriter, Cursor, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
@@ -333,35 +336,30 @@ pub fn write_pdf(
     let margin_top = 20.0_f32;
     let margin_bottom = 22.0_f32;
 
-    let (doc, page1, layer1) = PdfDocument::new(title, page_w, page_h, "Layer 1");
+    let mut doc = PdfDocument::new(title);
 
-    let (font_reg, font_bold): (IndirectFontRef, IndirectFontRef) =
-        if let Some((reg_p, bold_p)) = find_system_ttf_pair() {
-            let reg_bytes = fs::read(&reg_p).map_err(|e| format!("read ttf failed: {e}"))?;
-            let bold_bytes = fs::read(&bold_p).map_err(|e| format!("read bold ttf failed: {e}"))?;
-            let r = doc
-                .add_external_font(Cursor::new(reg_bytes))
-                .map_err(|e| format!("embed regular font failed: {e}"))?;
-            let b = doc
-                .add_external_font(Cursor::new(bold_bytes))
-                .map_err(|e| format!("embed bold font failed: {e}"))?;
-            (r, b)
-        } else {
-            let r = doc
-                .add_builtin_font(BuiltinFont::Helvetica)
-                .map_err(|e| format!("builtin font failed: {e}"))?;
-            let b = doc
-                .add_builtin_font(BuiltinFont::HelveticaBold)
-                .map_err(|e| format!("builtin bold failed: {e}"))?;
-            (r, b)
-        };
+    // Embed the whole TrueType file (`/FontFile2`): printpdf only subsets fonts with its heavy
+    // `text_layout` feature, which this crate leaves off to keep the dependency tree small.
+    let (font_reg, font_bold) = if let Some((reg_p, bold_p)) = find_system_ttf_pair() {
+        let reg = load_ttf(&reg_p, "regular")?;
+        let bold = load_ttf(&bold_p, "bold")?;
+        (
+            PdfFontHandle::External(doc.add_font(&reg)),
+            PdfFontHandle::External(doc.add_font(&bold)),
+        )
+    } else {
+        (
+            PdfFontHandle::Builtin(BuiltinFont::Helvetica),
+            PdfFontHandle::Builtin(BuiltinFont::HelveticaBold),
+        )
+    };
 
     let words = export_words(language);
     let date_line = words.format_date(recorded_at, from_file);
 
-    struct PdfCursor<'a> {
-        doc: &'a printpdf::PdfDocumentReference,
-        layer: PdfLayerReference,
+    struct PdfCursor {
+        pages: Vec<PdfPage>,
+        ops: Vec<Op>,
         y: f32,
         page_num: usize,
         page_w: f32,
@@ -369,48 +367,77 @@ pub fn write_pdf(
         margin_x: f32,
         margin_top: f32,
         margin_bottom: f32,
-        font_reg: &'a IndirectFontRef,
+        font_reg: PdfFontHandle,
     }
 
-    impl<'a> PdfCursor<'a> {
-        fn draw_page_number(&self) {
-            self.layer
-                .set_fill_color(Color::Rgb(Rgb::new(0.54, 0.54, 0.54, None)));
-            self.layer.use_text(
-                self.page_num.to_string(),
-                8.0,
-                Mm(self.page_w - self.margin_x - 6.0),
-                Mm(12.0),
-                self.font_reg,
-            );
-            self.layer
-                .set_fill_color(Color::Rgb(Rgb::new(0.08, 0.08, 0.1, None)));
+    impl PdfCursor {
+        fn text(
+            &mut self,
+            text: &str,
+            size_pt: f32,
+            (x_mm, y_mm): (f32, f32),
+            font: &PdfFontHandle,
+            color: (f32, f32, f32),
+        ) {
+            self.ops.extend([
+                Op::StartTextSection,
+                Op::SetFillColor {
+                    col: Color::Rgb(Rgb::new(color.0, color.1, color.2, None)),
+                },
+                Op::SetFont {
+                    font: font.clone(),
+                    size: Pt(size_pt),
+                },
+                Op::SetTextCursor {
+                    pos: Point::new(Mm(x_mm), Mm(y_mm)),
+                },
+                Op::ShowText {
+                    items: vec![TextItem::Text(text.to_string())],
+                },
+                Op::EndTextSection,
+            ]);
+        }
+
+        fn draw_page_number(&mut self) {
+            let label = self.page_num.to_string();
+            let font = self.font_reg.clone();
+            let pos = (self.page_w - self.margin_x - 6.0, 12.0);
+            self.text(&label, 8.0, pos, &font, (0.54, 0.54, 0.54));
+        }
+
+        fn finish_page(&mut self) {
+            let ops = std::mem::take(&mut self.ops);
+            self.pages
+                .push(PdfPage::new(Mm(self.page_w), Mm(self.page_h), ops));
         }
 
         fn ensure_space(&mut self, needed_mm: f32) {
             if self.y - needed_mm < self.margin_bottom {
-                let (p, l) = self.doc.add_page(Mm(self.page_w), Mm(self.page_h), "Layer 1");
-                self.layer = self.doc.get_page(p).get_layer(l);
+                self.finish_page();
                 self.page_num += 1;
                 self.y = self.page_h - self.margin_top;
                 self.draw_page_number();
             }
         }
 
-        fn draw_line(&mut self, text: &str, size_pt: f32, leading_mm: f32, font: &IndirectFontRef, color: (f32, f32, f32)) {
+        fn draw_line(
+            &mut self,
+            text: &str,
+            size_pt: f32,
+            leading_mm: f32,
+            font: &PdfFontHandle,
+            color: (f32, f32, f32),
+        ) {
             self.ensure_space(leading_mm);
-            self.layer
-                .set_fill_color(Color::Rgb(Rgb::new(color.0, color.1, color.2, None)));
-            self.layer
-                .use_text(text, size_pt, Mm(self.margin_x), Mm(self.y), font);
+            let pos = (self.margin_x, self.y);
+            self.text(text, size_pt, pos, font, color);
             self.y -= leading_mm;
         }
     }
 
-    let first_layer = doc.get_page(page1).get_layer(layer1);
     let mut cur = PdfCursor {
-        doc: &doc,
-        layer: first_layer,
+        pages: Vec::new(),
+        ops: Vec::new(),
         y: page_h.0 - margin_top,
         page_num: 1,
         page_w: page_w.0,
@@ -418,7 +445,7 @@ pub fn write_pdf(
         margin_x,
         margin_top,
         margin_bottom,
-        font_reg: &font_reg,
+        font_reg: font_reg.clone(),
     };
     cur.draw_page_number();
 
@@ -464,7 +491,16 @@ pub fn write_pdf(
         cur.y -= 1.0;
     }
 
-    let file = File::create(output_path).map_err(|e| {
+    cur.finish_page();
+    doc.with_pages(cur.pages);
+    let opts = PdfSaveOptions {
+        subset_fonts: false,
+        ..Default::default()
+    };
+    let mut warnings = Vec::new();
+    let bytes = doc.save(&opts, &mut warnings);
+
+    let mut file = File::create(output_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             format!(
                 "{} is open in another program. Close it and try again.",
@@ -477,8 +513,15 @@ pub fn write_pdf(
             format!("create pdf failed: {e}")
         }
     })?;
-    let mut writer = BufWriter::new(file);
-    doc.save(&mut writer)
+    file.write_all(&bytes)
         .map_err(|e| format!("save pdf failed: {e}"))?;
     Ok(output_path.to_path_buf())
+}
+
+/// Reads and parses one TrueType face so it can be embedded in the PDF.
+fn load_ttf(path: &Path, style: &str) -> Result<ParsedFont, String> {
+    let bytes = fs::read(path).map_err(|e| format!("read {style} ttf failed: {e}"))?;
+    let mut warnings = Vec::new();
+    ParsedFont::from_bytes(&bytes, 0, &mut warnings)
+        .ok_or_else(|| format!("embed {style} font failed: {} is not a valid font", path.display()))
 }

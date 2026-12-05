@@ -35,7 +35,7 @@ First, build a locally test-signed MSIX to sideload and run the **Windows App Ce
 
 Then:
 1. Trust the temporary `msix\out\dev-test.pfx` certificate under `CurrentUser\TrustedPeople` (local testing only).
-2. Double-click `msix\out\Cronista_1.0.2.0_x64.msix` to install and verify recording, audio-only mode, file transcription, export, and Play work cleanly even with `ffmpeg` removed from `PATH`.
+2. Double-click `msix\out\Cronista_1.0.3.0_x64.msix` to install and verify recording, audio-only mode, file transcription, export, and Play work cleanly even with `ffmpeg` removed from `PATH`.
 3. Open **Windows App Cert Kit** → **Validate a Windows App** → select **Cronista** and confirm all tests pass.
 
 ---
@@ -52,7 +52,7 @@ Rebuild **without `-TestSign`** so Microsoft applies its official Store signatur
   -FfmpegLicense "C:\tools\ffmpeg-lgpl\LICENSE.txt"
 ```
 
-Upload `msix\out\Cronista_1.0.2.0_x64.msix` in Partner Center under **Packages**.
+Upload `msix\out\Cronista_1.0.3.0_x64.msix` in Partner Center under **Packages**.
 
 ---
 
