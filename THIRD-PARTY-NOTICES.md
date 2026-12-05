@@ -1,6 +1,6 @@
 # Third-party notices
 
-Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.0.3 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
+Cronista's own source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Cronista 1.1.0 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
 
 ## Speech models (downloaded on demand, not bundled in the installer)
 
@@ -24,7 +24,7 @@ Cronista's own source code is licensed under the **Apache License 2.0** (see [LI
 ### FFmpeg
 
 - **License:** GNU Lesser General Public License v3 or later (when using an LGPL build such as [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) `win64-lgpl`) or GPL (depending on the user's installed build).
-- **Usage:** Cronista 1.0.0 does **not** bundle `ffmpeg.exe` in the 6.4 MB installer; it invokes the user's installed `ffmpeg.exe` (e.g. via `winget install ffmpeg`) or an `ffmpeg.exe` placed beside `Cronista.exe` as a separate process for `gfxcapture` screen capture, `h264_mf` hardware encoding, audio mixing, subtitle burning, and file decoding.
+- **Usage:** Cronista 1.0.0 does **not** bundle `ffmpeg.exe` in the 6.4 MB installer; it invokes the user's installed `ffmpeg.exe` (e.g. via `winget install ffmpeg`) or an `ffmpeg.exe` placed beside `Cronista.exe` as a separate process for `gfxcapture` screen capture, H.264 encoding (hardware `h264_mf`, with Media Foundation software or OpenH264 as fallbacks), audio mixing, subtitle burning, file decoding, and preview frames. The Microsoft Store MSIX package bundles an LGPL `win64-lgpl` FFmpeg build (with its `LICENSE.txt` and build configuration in `ffmpeg\`), which includes the OpenH264 encoder by Cisco Systems under the BSD 2-Clause License.
 - *(Historical note: installers for legacy Python versions `0.5.0`–`0.8.0` bundled BtbN's static `win64-lgpl` FFmpeg 9.0 build and Python 3.11 / pywebview / PyInstaller; versions `<= 0.4.0` bundled gyan.dev's GPL full build. The notices shipped inside those releases document their exact bundled components.)*
 
 ## Rust crates (statically linked into `Cronista.exe`)
