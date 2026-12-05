@@ -7,6 +7,7 @@ use crate::downloads::{download, missing, DownloadError, RemoteFile};
 use crate::engine::canary_pass::CanaryPass;
 use crate::engine::ffmpeg_locator::find_ffmpeg;
 use crate::engine::recorders::{pick_microphone, RecorderSettings, WindowsRecorder};
+use crate::engine::video_encoder::{file_probe_args, run_probe, EncoderChoice};
 use crate::engine::session::{RecordingSession, RefinerFactory, SessionEvent};
 use crate::engine::stt::{
     canary_files, extract_ort_dlls, find_onnxruntime_lib, parakeet_files, CanaryModel,
@@ -147,11 +148,16 @@ pub struct AppController {
     download_stop: Arc<AtomicBool>,
     parakeet_download_stop: Arc<AtomicBool>,
     audio_level: Arc<AtomicU32>,
+    /// H.264 encoder for subtitle copies, probed on the first burn of the app run.
+    file_encoder: EncoderChoice,
 }
 
 struct ControllerState {
     phase: Phase,
     session: Option<RecordingSession>,
+    /// Stop arrived while the session was still starting (encoder probe, model load, or a
+    /// recorder that died right away); honoured as soon as the session exists.
+    stop_requested: bool,
     language: String,
     labels: HashMap<String, String>,
     subtitles: bool,
@@ -194,6 +200,7 @@ impl AppController {
             state: Arc::new(Mutex::new(ControllerState {
                 phase: Phase::Idle,
                 session: None,
+                stop_requested: false,
                 language: "en".to_string(),
                 labels: HashMap::new(),
                 subtitles: false,
@@ -209,6 +216,7 @@ impl AppController {
             download_stop: Arc::new(AtomicBool::new(false)),
             parakeet_download_stop: Arc::new(AtomicBool::new(false)),
             audio_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            file_encoder: EncoderChoice::default(),
         });
 
         // Kiri-style background idle watcher: unloads Parakeet from RAM after idle timeout!
@@ -657,6 +665,7 @@ impl AppController {
         {
             let mut st = self.state.lock().unwrap();
             st.phase = Phase::Listening;
+            st.stop_requested = false;
             st.language = lang;
             st.labels = merged_labels;
             st.subtitles = subtitles && mode == RecordMode::ScreenAndAudio;
@@ -690,7 +699,6 @@ impl AppController {
                     (Arc::new(NoopSpeechModel), false)
                 };
 
-            let folder = new_folder(&ctrl.recordings_path);
             let rec_settings = RecorderSettings {
                 microphone,
                 quality,
@@ -700,6 +708,35 @@ impl AppController {
                 mode,
                 live_transcription: live_transcription && used_real_model,
             };
+
+            // Pick the screen encoder here (probed once per app run) so a Stop pressed while it
+            // probes cancels cleanly instead of starting a recording.
+            let ready = if mode == RecordMode::ScreenAndAudio {
+                recorder.ensure_screen_encoder(&rec_settings).map(|_| ())
+            } else {
+                Ok(())
+            };
+            let cancelled = ctrl.state.lock().unwrap().stop_requested;
+            if ready.is_err() || cancelled {
+                if used_real_model {
+                    ctrl.model_mgr.release_parakeet();
+                }
+                {
+                    let mut st = ctrl.state.lock().unwrap();
+                    st.phase = Phase::Idle;
+                    st.stop_requested = false;
+                }
+                if let Err(message) = ready {
+                    ctrl.emit(UiEvent::Error {
+                        message,
+                        recording_id: None,
+                    });
+                }
+                ctrl.emit(UiEvent::Phase(Phase::Idle));
+                return;
+            }
+
+            let folder = new_folder(&ctrl.recordings_path);
 
             let ctrl_ev = Arc::clone(&ctrl);
             let on_event = Arc::new(move |ev: SessionEvent| match ev {
@@ -766,7 +803,11 @@ impl AppController {
                 if used_real_model {
                     ctrl.model_mgr.release_parakeet();
                 }
-                ctrl.state.lock().unwrap().phase = Phase::Idle;
+                {
+                    let mut st = ctrl.state.lock().unwrap();
+                    st.phase = Phase::Idle;
+                    st.stop_requested = false;
+                }
                 ctrl.emit(UiEvent::Error {
                     message: err,
                     recording_id: None,
@@ -774,7 +815,14 @@ impl AppController {
                 ctrl.emit(UiEvent::Phase(Phase::Idle));
                 return;
             }
-            ctrl.state.lock().unwrap().session = Some(session);
+            let stop_now = {
+                let mut st = ctrl.state.lock().unwrap();
+                st.session = Some(session);
+                std::mem::take(&mut st.stop_requested)
+            };
+            if stop_now {
+                ctrl.stop_recording();
+            }
         });
 
         Ok(())
@@ -783,7 +831,11 @@ impl AppController {
     pub fn stop_recording(self: &Arc<Self>) {
         let session = {
             let mut st = self.state.lock().unwrap();
-            if st.session.is_none() || matches!(st.phase, Phase::Idle | Phase::Finishing) {
+            if matches!(st.phase, Phase::Idle | Phase::Finishing) {
+                return;
+            }
+            if st.session.is_none() {
+                st.stop_requested = true;
                 return;
             }
             st.phase = Phase::Finishing;
@@ -1278,13 +1330,33 @@ impl AppController {
             let length = rec.duration_seconds;
             let rec_id_prog = rec_id.clone();
             let ctrl_prog = Arc::clone(&ctrl);
+            const QUALITY: u32 = 70;
+
+            let encoder = match ctrl
+                .file_encoder
+                .ensure_with(|enc| run_probe(&ffmpeg, &file_probe_args(enc, QUALITY), || {}))
+            {
+                Ok(enc) => enc,
+                Err(details) => {
+                    ctrl.state.lock().unwrap().subtitling.remove(&rec_id);
+                    ctrl.emit(UiEvent::Error {
+                        message: format!(
+                            "Making the subtitled video does not work on this PC: no video \
+                             encoder could start ({details})."
+                        ),
+                        recording_id: Some(rec_id),
+                    });
+                    return;
+                }
+            };
 
             let res = burn_subtitles(
                 &ffmpeg,
                 Path::new(&rec.folder),
                 &rec.segments,
                 names.as_ref(),
-                70,
+                encoder,
+                QUALITY,
                 source.as_deref(),
                 |done| {
                     if length > 0.0 && done > 0.0 {

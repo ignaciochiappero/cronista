@@ -1,8 +1,9 @@
-//! Burns transcripts into video copies as ASS subtitles via FFmpeg's libass + hardware H.264.
-//! Exact behavioral parity with `cronista/subtitles.py`.
+//! Burns transcripts into video copies as ASS subtitles via FFmpeg's libass + H.264 (the first
+//! encoder of the ladder that works on this PC). Behavioral parity with `cronista/subtitles.py`.
 
 use crate::engine::ffmpeg_locator::run_with_progress;
 use crate::engine::transcript::TranscriptionSegment;
+use crate::engine::video_encoder::H264Encoder;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,31 +115,31 @@ pub fn safe_subtitled_filename(stem: &str) -> String {
     format!("{base}-subtitled.mp4")
 }
 
-pub fn burn_subtitles<P>(
-    ffmpeg: &str,
-    folder: &Path,
-    segments: &[TranscriptionSegment],
-    names: Option<&HashMap<String, String>>,
-    quality: u32,
-    source: Option<&Path>,
-    progress: P,
-) -> Result<PathBuf, String>
-where
-    P: FnMut(f64),
-{
-    let (video, output_name, frames_filter, sound_args, tuning): (
+/// What one subtitle burn reads, writes and runs (FFmpeg runs inside the recording folder).
+#[derive(Debug, Clone)]
+pub struct BurnPlan {
+    /// Input, relative to the folder for recordings or a sanitized path for imported videos.
+    pub video: String,
+    pub output_name: String,
+    pub args: Vec<String>,
+}
+
+/// Builds the FFmpeg command that burns `subtitles.ass` into a copy with `encoder`.
+/// `source` is the imported video, or `None` for a Cronista recording (`recording.mp4`).
+pub fn burn_plan(source: Option<&Path>, encoder: H264Encoder, quality: u32) -> BurnPlan {
+    let (video, output_name, frames_filter, sound_args, scenario): (
         String,
         String,
         &str,
         Vec<&str>,
-        Vec<&str>,
+        Option<&str>,
     ) = match source {
         None => (
             SOURCE_NAME.to_string(),
             SUBTITLED_NAME.to_string(),
             "fps=30,",
             vec!["-c:a", "copy"],
-            vec!["-scenario", "display_remoting"],
+            Some("display_remoting"),
         ),
         Some(src) => {
             let stem = src
@@ -150,19 +151,10 @@ where
                 safe_subtitled_filename(stem),
                 "scale=trunc(iw/2)*2:trunc(ih/2)*2,",
                 vec!["-c:a", "aac", "-b:a", "160k"],
-                vec![],
+                None,
             )
         }
     };
-
-    let video_check = folder.join(&video);
-    if !video_check.exists() {
-        return Err("The video file is no longer there.".to_string());
-    }
-
-    let ass_path = folder.join(ASS_NAME);
-    fs::write(&ass_path, ass_document(segments, names))
-        .map_err(|e| format!("Writing subtitles.ass failed: {e}"))?;
 
     let mut args: Vec<String> = vec![
         "-hide_banner".into(),
@@ -173,29 +165,19 @@ where
         "-protocol_whitelist".into(),
         "file,pipe".into(),
         "-i".into(),
-        video,
+        video.clone(),
         "-map".into(),
         "0:v:0".into(),
         "-map".into(),
         "0:a:0?".into(),
         "-vf".into(),
-        format!("{frames_filter}subtitles={ASS_NAME},format=nv12"),
-        "-c:v".into(),
-        "h264_mf".into(),
-        "-hw_encoding".into(),
-        "1".into(),
-        "-rate_control".into(),
-        "quality".into(),
-        "-quality".into(),
-        quality.to_string(),
+        format!(
+            "{frames_filter}subtitles={ASS_NAME},format={}",
+            encoder.pixel_format()
+        ),
     ];
-    for t in tuning {
-        args.push(t.into());
-    }
-    args.extend(["-profile:v".into(), "100".into(), "-g".into(), "300".into()]);
-    for s in sound_args {
-        args.push(s.into());
-    }
+    args.extend(encoder.codec_args(quality, scenario));
+    args.extend(sound_args.iter().map(|s| s.to_string()));
     args.extend([
         "-movflags".into(),
         "+faststart".into(),
@@ -205,6 +187,41 @@ where
         "0.5".into(),
         format!("./{output_name}"),
     ]);
+    BurnPlan {
+        video,
+        output_name,
+        args,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn burn_subtitles<P>(
+    ffmpeg: &str,
+    folder: &Path,
+    segments: &[TranscriptionSegment],
+    names: Option<&HashMap<String, String>>,
+    encoder: H264Encoder,
+    quality: u32,
+    source: Option<&Path>,
+    progress: P,
+) -> Result<PathBuf, String>
+where
+    P: FnMut(f64),
+{
+    let BurnPlan {
+        video,
+        output_name,
+        args,
+    } = burn_plan(source, encoder, quality);
+
+    let video_check = folder.join(&video);
+    if !video_check.exists() {
+        return Err("The video file is no longer there.".to_string());
+    }
+
+    let ass_path = folder.join(ASS_NAME);
+    fs::write(&ass_path, ass_document(segments, names))
+        .map_err(|e| format!("Writing subtitles.ass failed: {e}"))?;
 
     let run_res = run_with_progress(ffmpeg, &args, Some(folder), progress, || false);
     let _ = fs::remove_file(&ass_path);
