@@ -1,9 +1,14 @@
 //! Windows recorder: supports BOTH `RecordMode::ScreenAndAudio` (two FFmpeg processes: screen
-//! via `gfxcapture` + hardware H.264, audio via WASAPI pipes -> `recording.mp4`) AND
+//! via `gfxcapture` + H.264, audio via WASAPI pipes -> `recording.mp4`) AND
 //! `RecordMode::AudioOnly` (single lightweight FFmpeg audio process -> `recording.m4a`, zero GPU
 //! screen capture overhead!).
+//!
+//! The screen track uses the first H.264 encoder from [`H264Encoder::LADDER`] that survives a
+//! one-frame probe, so a broken GPU encoder or driver falls back to a software one instead of
+//! losing the video.
 
 use crate::engine::ffmpeg_locator::{configure_no_window, find_ffmpeg};
+use crate::engine::video_encoder::{choose_encoder, run_probe, EncoderChoice, H264Encoder};
 use crate::engine::wasapi::AudioDevice;
 use crate::settings::RecordMode;
 use regex::Regex;
@@ -20,6 +25,36 @@ pub fn quality_value(quality: &str) -> u32 {
         "smallest" => 55,
         _ => 70,
     }
+}
+
+/// `gfxcapture` source plus the conversions `encoder` needs (no output label). Hardware Media
+/// Foundation reads the GPU frames directly; the software encoders need them in system memory.
+fn screen_capture_graph(encoder: H264Encoder, fps: u32) -> String {
+    let capture = format!("gfxcapture=monitor_idx=0:max_framerate={fps}");
+    match encoder {
+        H264Encoder::MediaFoundationHardware => capture,
+        H264Encoder::MediaFoundationSoftware => format!("{capture},hwdownload,format=bgra"),
+        H264Encoder::OpenH264 => format!("{capture},hwdownload,format=bgra,format=yuv420p"),
+    }
+}
+
+fn screen_codec_args(encoder: H264Encoder, quality: &str) -> Vec<String> {
+    encoder.codec_args(quality_value(quality), Some("display_remoting"))
+}
+
+/// Tries the encoder ladder with `probe` for screen recording.
+pub fn choose_screen_encoder<F>(probe: F) -> Result<H264Encoder, String>
+where
+    F: FnMut(H264Encoder) -> Result<(), String>,
+{
+    choose_encoder(probe).map_err(screen_failure)
+}
+
+fn screen_failure(details: String) -> String {
+    format!(
+        "Screen recording does not work on this PC: no video encoder could start ({details}). \
+         Choose Audio only to record sound."
+    )
 }
 
 pub const QUALITIES: &[&str] = &["best", "balanced", "smallest"];
@@ -180,11 +215,64 @@ pub fn wake_screen(_monitor_index: usize) {}
 #[derive(Debug, Clone)]
 pub struct WindowsRecorder {
     pub ffmpeg: String,
+    /// Screen encoder picked by the first successful probe; shared by clones for the app run.
+    screen_encoder: EncoderChoice,
 }
 
 impl WindowsRecorder {
     pub fn new(ffmpeg: String) -> Self {
-        Self { ffmpeg }
+        Self {
+            ffmpeg,
+            screen_encoder: EncoderChoice::default(),
+        }
+    }
+
+    pub fn set_screen_encoder(&self, encoder: H264Encoder) {
+        self.screen_encoder.set(encoder);
+    }
+
+    /// The encoder screen recordings use: the probed one, or hardware until a probe ran.
+    pub fn screen_encoder(&self) -> H264Encoder {
+        self.screen_encoder
+            .get()
+            .unwrap_or(H264Encoder::MediaFoundationHardware)
+    }
+
+    /// Picks the screen encoder once per app run with real FFmpeg probes.
+    pub fn ensure_screen_encoder(&self, settings: &RecorderSettings) -> Result<H264Encoder, String> {
+        self.ensure_screen_encoder_with(|enc| {
+            // A still screen may never produce a frame on its own, so nudge it while waiting.
+            run_probe(&self.ffmpeg, &Self::probe_args(enc, settings), || wake_screen(0))
+        })
+    }
+
+    /// Returns the cached encoder, or runs `probe` down the ladder and caches the winner.
+    /// A failure is not cached, so the next recording probes again.
+    pub fn ensure_screen_encoder_with<F>(&self, probe: F) -> Result<H264Encoder, String>
+    where
+        F: FnMut(H264Encoder) -> Result<(), String>,
+    {
+        self.screen_encoder.ensure_with(probe).map_err(screen_failure)
+    }
+
+    /// FFmpeg arguments that capture one frame and encode it exactly like a recording would,
+    /// discarding the output.
+    pub fn probe_args(encoder: H264Encoder, settings: &RecorderSettings) -> Vec<String> {
+        let mut args: Vec<String> = vec![
+            "-hide_banner".into(),
+            "-nostats".into(),
+            "-loglevel".into(),
+            "error".into(),
+            "-filter_complex".into(),
+            format!("{}[screen]", screen_capture_graph(encoder, settings.fps)),
+            "-map".into(),
+            "[screen]".into(),
+            "-frames:v".into(),
+            "1".into(),
+        ];
+        args.extend(screen_codec_args(encoder, &settings.quality));
+        args.extend(["-f".into(), "null".into(), "-".into()]);
+        args
     }
 
     pub fn default_recorder() -> Result<Self, String> {
@@ -242,11 +330,12 @@ impl WindowsRecorder {
     }
 
     fn screen_args(&self, folder: &Path, settings: &RecorderSettings) -> Vec<String> {
+        let encoder = self.screen_encoder();
         let graph = format!(
-            "gfxcapture=monitor_idx=0:max_framerate={},showinfo=checksum=0[screen]",
-            settings.fps
+            "{},showinfo=checksum=0[screen]",
+            screen_capture_graph(encoder, settings.fps)
         );
-        vec![
+        let mut args: Vec<String> = vec![
             "-hide_banner".into(),
             "-nostats".into(),
             "-stats_period".into(),
@@ -261,22 +350,10 @@ impl WindowsRecorder {
             settings.max_seconds.to_string(),
             "-fps_mode:v".into(),
             "vfr".into(),
-            "-c:v".into(),
-            "h264_mf".into(),
-            "-hw_encoding".into(),
-            "1".into(),
-            "-rate_control".into(),
-            "quality".into(),
-            "-quality".into(),
-            quality_value(&settings.quality).to_string(),
-            "-scenario".into(),
-            "display_remoting".into(),
-            "-profile:v".into(),
-            "100".into(),
-            "-g".into(),
-            "300".into(),
-            folder.join(Self::screen_name()).to_string_lossy().into_owned(),
-        ]
+        ];
+        args.extend(screen_codec_args(encoder, &settings.quality));
+        args.push(folder.join(Self::screen_name()).to_string_lossy().into_owned());
+        args
     }
 
     fn audio_args(

@@ -216,6 +216,13 @@ impl RecordingSession {
     }
 
     pub fn start(&mut self) -> Result<(), String> {
+        // Probe before touching the disk or the microphone: if no encoder works, nothing starts.
+        let screen_encoder = if self.settings.mode == RecordMode::ScreenAndAudio {
+            Some(self.recorder.ensure_screen_encoder(&self.settings)?)
+        } else {
+            None
+        };
+
         fs::create_dir_all(&self.folder)
             .map_err(|e| format!("Creating recording folder failed: {e}"))?;
 
@@ -310,8 +317,11 @@ impl RecordingSession {
             src.start();
         }
 
-        let log_file = File::create(self.folder.join("recorder.log"))
+        let mut log_file = File::create(self.folder.join("recorder.log"))
             .map_err(|e| format!("Failed to create recorder.log: {e}"))?;
+        if let Some(enc) = screen_encoder {
+            let _ = writeln!(log_file, "screen encoder: {}", enc.label());
+        }
         let log_state = Arc::new(Mutex::new(SharedLogState {
             log: log_file,
             last_line: String::new(),

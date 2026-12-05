@@ -7,6 +7,7 @@ pub mod recorders;
 pub mod session;
 pub mod stt;
 pub mod transcript;
+pub mod video_encoder;
 pub mod voice_activity;
 pub mod voices;
 pub mod wasapi;
