@@ -14,7 +14,7 @@ name = "cronista"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.31"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
