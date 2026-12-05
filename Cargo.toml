@@ -28,7 +28,7 @@ ureq = "2"
 sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 printpdf = { version = "0.13", default-features = false }
-rfd = "0.15"
+rfd = "0.18"
 arboard = "3"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
 ndarray = "0.17"
