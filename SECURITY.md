@@ -1,12 +1,12 @@
 # Security
 
-Cronista records your screen and what is said. This document describes its architecture, threat model, network activity, local storage, external processes, and known limits as implemented in **Cronista 1.0.3** (native Rust), so users, enterprise security teams, and Microsoft Store reviewers can verify every claim directly against the source code.
+Cronista records your screen and what is said. This document describes its architecture, threat model, network activity, local storage, external processes, and known limits as implemented in **Cronista 1.1.0** (native Rust), so users, enterprise security teams, and Microsoft Store reviewers can verify every claim directly against the source code.
 
 ## Supported versions & reporting a vulnerability
 
 | Version | Status |
 |---------|--------|
-| `1.0.x` (native Rust) | Supported — security fixes are released for the latest version only (`1.0.3+` recommended) |
+| `1.x` (native Rust) | Supported — security fixes are released for the latest version only (`1.1.0+` recommended) |
 | `<= 0.8.x` (legacy Python / WebView2) | End of life — no longer maintained |
 
 Please report vulnerabilities privately rather than opening a public issue: use **Report a vulnerability** in the **Security** tab of this repository.
@@ -18,7 +18,7 @@ Please report vulnerabilities privately rather than opening a public issue: use 
 | Does it send anything over the network? | No audio, video, transcripts, telemetry, crash reports, update checks, or analytics ever leave your machine. There are no accounts and no cloud APIs. The only outbound HTTPS requests are optional, user-initiated one-time downloads of the local speech runtime/models, all pinned to immutable URLs/commits and SHA-256 verified (see [Network activity & downloaded components](#network-activity--downloaded-components)). |
 | What does it record? | Only between pressing **Record** and **Stop** (max 4 hours per session): in **Screen + Audio** mode, your entire primary monitor, your chosen microphone, and—when **Computer sound** is enabled—all system audio output; in **Audio only** mode, only microphone and optional system audio (no screen capture). |
 | Does it read other files? | Only audio/video files you explicitly drop onto the window or select in the native Windows file dialog (**Transcribe a file**). Cronista reads those files in place with FFmpeg restricted to local files (`-protocol_whitelist file`), and never modifies, moves, copies, or deletes them. |
-| Does it open network ports, run a web browser, or spawn a shell (`cmd.exe`)? | No. Cronista 1.0.3 is a standalone native Rust desktop executable (`eframe`/`egui`). It embeds no web browser/WebView2, listens on no TCP/UDP ports, and never invokes `cmd.exe` or PowerShell. |
+| Does it open network ports, run a web browser, or spawn a shell (`cmd.exe`)? | No. Cronista 1.1.0 is a standalone native Rust desktop executable (`eframe`/`egui`). It embeds no web browser/WebView2, listens on no TCP/UDP ports, and never invokes `cmd.exe` or PowerShell. |
 | Does it need administrator rights? | No. Both the Inno Setup installer (`PrivilegesRequired=lowest`) and the Microsoft Store MSIX package install per-user without elevation. |
 | Is the installer or executable code-signed? | The GitHub Release `.exe` / `.zip` is not yet Authenticode-signed (verify `SHA256SUMS.txt` or build from source). Microsoft Store MSIX packages (`msix/`) are signed by Microsoft upon Store certification. |
 
@@ -58,8 +58,9 @@ Cronista makes **zero** network connections on startup, during recording, during
 
 | Location | Contents | Lifecycle & Retention |
 |----------|----------|-----------------------|
-| `Videos\Cronista\<YYYY-MM-DD_HH-MM-SS>\` | One folder per recording or imported file: `recording.mp4` (**Screen + Audio**) or `recording.m4a` (**Audio only**), `transcript.srt`, `transcript.txt`, `recorder.log` (FFmpeg technical diagnostics only, never spoken words), plus on-demand exports (`transcript.docx`, `transcript.pdf`, `recording-subtitled.mp4`, or `<name>-subtitled.mp4`). Temporary intermediates (`screen.mp4`, `audio.m4a`, `audio-16k*.f32`, `subtitles.ass`) are deleted automatically when each step completes or is canceled. | Kept until deleted via **Delete** in the app or removed manually. Preserved across app uninstall. |
+| `Videos\Cronista\<YYYY-MM-DD_HH-MM-SS>\` | One folder per recording or imported file: `recording.mp4` (**Screen + Audio**) or `recording.m4a` (**Audio only**), `transcript.srt`, `transcript.txt`, `recorder.log` (FFmpeg technical diagnostics only, never spoken words), `speakers.m4a` (when both the microphone and computer sound are recorded: each one's 16 kHz audio as its own AAC stream, so the recording can be transcribed again per speaker), plus on-demand exports (`transcript.docx`, `transcript.pdf`, `recording-subtitled.mp4`, or `<name>-subtitled.mp4`). Temporary intermediates (`screen.mp4`, `audio.m4a`, `audio-16k*.f32`, `subtitles.ass`) are deleted automatically when each step completes or is canceled. | Kept until deleted via **Delete** in the app or removed manually. Preserved across app uninstall. |
 | `%LOCALAPPDATA%\Cronista\library.db` | SQLite database (+ FTS5 index, `PRAGMA secure_delete = ON`) storing entry metadata, paths, speaker labels, `kind`, full transcript, and timestamped segments. | Preserved across app uninstall so user history is not lost. Deleted rows are zeroed immediately; delete the file manually to wipe all history. |
+| `%LOCALAPPDATA%\Cronista\preview\` | Temporary decoded 16 kHz audio (`*.f32`) of the file open in the **Choose parts first** editor, used for its waveform and playback. The media file itself is never modified. | Deleted when the editor closes. |
 | `%LOCALAPPDATA%\Cronista\settings.json` | User preferences only (microphone device ID, video/STT quality, toggles, labels, theme, language, idle unload timeout), written atomically. | Preserved across app uninstall. |
 | `%LOCALAPPDATA%\Cronista\models\` | Downloaded local ONNX speech models (`parakeet-tdt-0.6b-v3\` and optional `canary-1b-v2\`). | Deleted automatically by the uninstaller (`[UninstallDelete]` in `installer/cronista.iss`). |
 | `%LOCALAPPDATA%\Cronista\runtime\` | Extracted ONNX Runtime DLLs (`onnxruntime.dll`, `onnxruntime_providers_shared.dll`), if downloaded by a non-Store build. | Deleted automatically by the uninstaller (`[UninstallDelete]` in `installer/cronista.iss`). |
@@ -71,10 +72,11 @@ Cronista makes **zero** network connections on startup, during recording, during
 
 | Component | Purpose | Invocation / Isolation | Network |
 |-----------|---------|------------------------|---------|
-| `ffmpeg.exe` | Capturing the primary display (`gfxcapture` + `h264_mf`), mixing/encoding audio, muxing `recording.mp4`, burning ASS subtitles, and probing/decoding imported media | Resolved first from `<exe_dir>\ffmpeg\ffmpeg.exe` / `<exe_dir>\ffmpeg.exe` (used by Microsoft Store MSIX packages), then absolute `PATH` entries and standard Windows install directories. Launched directly via `Command::new` (`argv`, no shell, `CREATE_NO_WINDOW`) with `-protocol_whitelist file` / `file,pipe` on media import and subtitle burning. | None |
+| `ffmpeg.exe` | Capturing the primary display (`gfxcapture` + H.264 via hardware `h264_mf`, falling back to Media Foundation software or OpenH264 when a one-frame probe of an encoder fails), mixing/encoding audio, muxing `recording.mp4`, burning ASS subtitles, probing/decoding imported media, and grabbing preview frames and thumbnails for the **Choose parts first** editor | Resolved first from `<exe_dir>\ffmpeg\ffmpeg.exe` / `<exe_dir>\ffmpeg.exe` (used by Microsoft Store MSIX packages), then absolute `PATH` entries and standard Windows install directories. Launched directly via `Command::new` (`argv`, no shell, `CREATE_NO_WINDOW`) with `-protocol_whitelist file` / `file,pipe` on media import and subtitle burning. | None |
 | Windows Named Pipes | Streaming raw 48 kHz WASAPI microphone and loopback audio from Cronista to `ffmpeg.exe` | Per-session pipe `\\.\pipe\cronista-<pid>-<12-hex-chars>` with `PIPE_ACCESS_OUTBOUND \| FILE_FLAG_FIRST_PIPE_INSTANCE \| PIPE_REJECT_REMOTE_CLIENTS` and explicit Owner+`SYSTEM` DACL (`D:(A;;GA;;;OW)(A;;GA;;;SY)`). | None |
 | `onnxruntime.dll` | Local CPU inference for Parakeet TDT and Canary ONNX models | Loaded dynamically (`ort` `load-dynamic`) strictly from `<exe_dir>`, `<exe_dir>\runtime`, or `%LOCALAPPDATA%\Cronista\runtime` in release builds (never from CWD or environment variables in release). | None |
 | Windows Shell (`ShellExecuteW` / `SHOpenFolderAndSelectItems`) | **Play** validated media files, **Show in folder**, and **Open recordings folder** | Direct Win32 Shell API calls in-process with zero `cmd.exe` or CLI parsing; **Play** validates `is_allowed_media_path` first. | Whatever the user's chosen media player does |
+| Windows audio output (WASAPI, shared mode) | Playing the decoded preview audio in the **Choose parts first** editor | In-process render client on the default output device; reads only the temporary preview file. | None |
 | Windows Clipboard & File Dialog | **Copy text** and **Transcribe a file** | Native Win32 APIs in-process via `arboard` and `rfd` (no `clip.exe` subprocess). | None |
 
 ## Verify a download
