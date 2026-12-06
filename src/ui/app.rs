@@ -356,6 +356,14 @@ impl CronistaApp {
                     self.select_recording(&id);
                     self.show_toast(s.retranscribed, false);
                 }
+                UiEvent::ChooseParts { name, job } => {
+                    self.editor_queue.push_back(EditorTarget {
+                        path: job.path,
+                        replace: job.replace,
+                        title: name,
+                    });
+                    self.open_next_editor(ctx);
+                }
                 UiEvent::ImportCancelled { name, job } => {
                     if self.importing.as_ref().is_some_and(|i| i.name == name) {
                         self.importing = None;

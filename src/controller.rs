@@ -145,6 +145,9 @@ pub enum UiEvent {
     Imported { id: String, name: String },
     /// A transcription the user stopped (or one still waiting when they did); `job` retries it.
     ImportCancelled { name: String, job: ImportJob },
+    /// A recording was saved without its final pass so the user can choose its parts first;
+    /// `job` transcribes it again in place.
+    ChooseParts { name: String, job: ImportJob },
     /// A saved item was transcribed again; its transcript changed.
     Retranscribed { id: String, name: String },
     ImportError { name: String, message: String, job: ImportJob },
@@ -881,6 +884,12 @@ impl AppController {
         let Some(mut session) = session else {
             return;
         };
+        // With "Choose parts first" on, the editor transcribes the recording, so the
+        // final pass is skipped instead of run twice.
+        let choose_parts = load_settings(&self.settings_path).pick_parts;
+        if choose_parts {
+            session.cancel_handle().store(true, Ordering::Relaxed);
+        }
         let ctrl = Arc::clone(self);
         thread::spawn(move || {
             let (lang, labels, auto_sub) = {
@@ -915,20 +924,32 @@ impl AppController {
                 kind: kind.to_string(),
             };
 
+            // Sent once the phase is idle, so the editor can queue the transcription.
+            let mut choose_parts_event = None;
             match ctrl.library.add(&new_rec) {
                 Ok(id) => {
                     ctrl.emit(UiEvent::Saved { id: id.clone() });
-                    if result.transcription_cancelled {
-                        ctrl.emit(UiEvent::ImportCancelled {
-                            name: title,
-                            job: ImportJob {
-                                path: result.media_path.clone(),
-                                keep: None,
-                                replace: Some(id),
-                            },
-                        });
-                    } else if auto_sub && result.mode == RecordMode::ScreenAndAudio && result.media_path.exists() {
-                        let _ = ctrl.start_subtitling(&id, Some(&lang), false);
+                    let job = ImportJob {
+                        path: result.media_path.clone(),
+                        keep: None,
+                        replace: Some(id.clone()),
+                    };
+                    match after_recording(
+                        choose_parts,
+                        result.transcription_cancelled,
+                        result.media_path.exists(),
+                    ) {
+                        AfterRecording::ChooseParts => {
+                            choose_parts_event = Some(UiEvent::ChooseParts { name: title, job });
+                        }
+                        AfterRecording::Retry => {
+                            ctrl.emit(UiEvent::ImportCancelled { name: title, job });
+                        }
+                        AfterRecording::Done => {
+                            if auto_sub && result.mode == RecordMode::ScreenAndAudio && result.media_path.exists() {
+                                let _ = ctrl.start_subtitling(&id, Some(&lang), false);
+                            }
+                        }
                     }
                 }
                 Err(err) => {
@@ -951,6 +972,8 @@ impl AppController {
             ctrl.emit(UiEvent::Phase(Phase::Idle));
             if should_close {
                 ctrl.emit(UiEvent::CloseApproved);
+            } else if let Some(event) = choose_parts_event {
+                ctrl.emit(event);
             }
         });
     }
@@ -1649,6 +1672,28 @@ fn new_folder(root: &Path) -> PathBuf {
         candidate = root.join(format!("{stamp}-{n}"));
     }
     candidate
+}
+
+/// What happens once a stopped recording is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterRecording {
+    /// Open the parts editor on the saved recording.
+    ChooseParts,
+    /// The final pass did not run; offer to transcribe it again.
+    Retry,
+    /// The transcript is ready.
+    Done,
+}
+
+/// `choose_parts`: "Choose parts first" was on, so the final pass was skipped on purpose.
+pub fn after_recording(choose_parts: bool, transcription_cancelled: bool, media_exists: bool) -> AfterRecording {
+    if choose_parts && media_exists {
+        AfterRecording::ChooseParts
+    } else if transcription_cancelled {
+        AfterRecording::Retry
+    } else {
+        AfterRecording::Done
+    }
 }
 
 /// Returns true only when `folder` canonicalizes to an immediate child directory of `root`.
