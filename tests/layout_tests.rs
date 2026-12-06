@@ -2,7 +2,9 @@
 
 use cronista::ui::icons::Icon;
 use cronista::ui::theme::palette_for;
-use cronista::ui::widgets::{control_row, icon_button, keep_together, pill_rows, CONTROL_H};
+use cronista::ui::widgets::{
+    control_row, icon_button, keep_together, pill_rows, row_with_note, CONTROL_H,
+};
 use egui::{pos2, vec2, Context, RawInput, Rect, Sense, Ui};
 
 /// Runs a few frames of a `width` px wide window (enough for measurements from one frame to
@@ -55,6 +57,53 @@ fn a_group_that_fits_stays_on_the_same_row() {
     let (edge, first, group) = row_with_group(600.0, 60.0);
     assert!(group.right() <= edge);
     assert!(group.top() < first.bottom(), "group {group:?} is not beside {first:?}");
+}
+
+const HINT: &str = "Click a part to select it. S splits at the playhead, Delete skips the part,                     Space plays.";
+
+/// The editor's footer in a `window_w` px wide window: a 220 px group of buttons and a summary
+/// on the right, and the hint. Returns (left edge of the panel, buttons, summary, hint).
+fn footer(window_w: f32) -> (f32, Rect, Rect, Rect) {
+    let mut edge = 0.0;
+    let (mut buttons, mut summary, mut hint) = (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING);
+    run_in_window(window_w, |ui| {
+        edge = ui.max_rect().left();
+        row_with_note(
+            ui,
+            240.0,
+            |ui| {
+                buttons = ui.allocate_exact_size(vec2(220.0, CONTROL_H), Sense::hover()).0;
+                summary = ui.label("00:12 of 00:12 will be transcribed").rect;
+            },
+            |ui| hint = ui.add(egui::Label::new(HINT).wrap()).rect,
+        );
+    });
+    (edge, buttons, summary, hint)
+}
+
+#[test]
+fn a_note_with_room_stays_beside_the_controls() {
+    let (_, buttons, summary, hint) = footer(1000.0);
+    assert!(summary.top() < buttons.bottom(), "summary {summary:?} is not beside {buttons:?}");
+    assert!(hint.top() < buttons.bottom(), "hint {hint:?} is not beside {buttons:?}");
+    assert!(hint.right() <= summary.left(), "hint {hint:?} overlaps {summary:?}");
+}
+
+#[test]
+fn a_note_without_room_beside_the_controls_gets_its_own_row() {
+    let (edge, buttons, summary, hint) = footer(520.0);
+    assert!(summary.top() < buttons.bottom(), "summary {summary:?} is not beside {buttons:?}");
+    assert!(hint.top() >= buttons.bottom(), "hint {hint:?} is not below {buttons:?}");
+    assert!(hint.left() >= edge && hint.width() >= 240.0, "hint {hint:?} is squeezed");
+}
+
+#[test]
+fn controls_that_do_not_fit_wrap_instead_of_spilling_past_the_edge() {
+    let (edge, buttons, summary, hint) = footer(360.0);
+    assert!(summary.left() >= edge, "summary {summary:?} spills past the edge {edge}");
+    assert!(summary.top() >= buttons.bottom(), "summary {summary:?} is not below {buttons:?}");
+    assert!(hint.top() >= summary.bottom(), "hint {hint:?} is not below {summary:?}");
+    assert!(hint.left() >= edge && hint.width() >= 240.0, "hint {hint:?} is squeezed");
 }
 
 #[test]
