@@ -60,7 +60,7 @@ fn semibold(size: f32) -> FontId {
 const COMPACT_BELOW: f32 = 800.0;
 
 fn is_compact(ctx: &egui::Context) -> bool {
-    ctx.screen_rect().width() < COMPACT_BELOW
+    ctx.content_rect().width() < COMPACT_BELOW
 }
 
 pub struct CronistaApp {
@@ -395,15 +395,16 @@ impl CronistaApp {
         }
     }
 
-    fn draw_header(&mut self, ctx: &egui::Context, p: &ThemePalette) {
+    fn draw_header(&mut self, root: &mut egui::Ui, p: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         let s = strings(&self.lang);
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
 
-        egui::TopBottomPanel::top("header")
-            .exact_height(52.0)
+        egui::Panel::top("header")
+            .exact_size(52.0)
             .show_separator_line(false)
             .frame(Frame::new().fill(p.surface).inner_margin(Margin::symmetric(16, 0)))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let rect = ui.max_rect();
                 // Edge-to-edge subtle bottom hairline (accounts for 16px horizontal margin)
                 ui.painter().line_segment(
@@ -415,7 +416,7 @@ impl CronistaApp {
                 );
 
                 // Dragging empty header space moves the frameless window; double-click maximizes
-                let drag_resp = ui.interact(rect, egui::Id::new("titlebar_drag"), Sense::click_and_drag());
+                let drag_resp = ui.interact(rect, egui::Id::unique("titlebar_drag"), Sense::click_and_drag());
                 if drag_resp.drag_started_by(egui::PointerButton::Primary) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
@@ -631,14 +632,14 @@ impl CronistaApp {
         }
     }
 
-    fn draw_sidebar(&mut self, ctx: &egui::Context, p: &ThemePalette) {
+    fn draw_sidebar(&mut self, root: &mut egui::Ui, p: &ThemePalette) {
         let s = strings(&self.lang);
-        egui::SidePanel::left("history_sidebar")
-            .exact_width(if is_compact(ctx) { 248.0 } else { 304.0 })
+        egui::Panel::left("history_sidebar")
+            .exact_size(if is_compact(root.ctx()) { 248.0 } else { 304.0 })
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(p.surface).inner_margin(Margin::symmetric(14, 14)))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 // Crisp outer panel divider placed at the exact right edge (outside the 14px margin)
                 let full = ui.max_rect();
                 let edge_x = full.right() + 13.5;
@@ -660,7 +661,7 @@ impl CronistaApp {
                             ui.add(
                                 TextEdit::singleline(&mut self.search)
                                     .hint_text(RichText::new(s.search).color(p.text3))
-                                    .frame(false)
+                                    .frame(Frame::NONE)
                                     .desired_width(f32::INFINITY),
                             );
                         });
@@ -866,10 +867,10 @@ impl CronistaApp {
                             self.select_recording(&id);
                         }
                     });
-                if sb_scroll.state.offset.y > 2.0 {
+                if sb_scroll.state.clamped_offset().y > 2.0 {
                     paint_scroll_fade(ui.painter(), sb_scroll.inner_rect, p.surface, 20.0, true);
                 }
-                if sb_scroll.state.offset.y + sb_scroll.inner_rect.height()
+                if sb_scroll.state.clamped_offset().y + sb_scroll.inner_rect.height()
                     < sb_scroll.content_size.y - 2.0
                 {
                     paint_scroll_fade(ui.painter(), sb_scroll.inner_rect, p.surface, 24.0, false);
@@ -1002,13 +1003,13 @@ impl CronistaApp {
         }
     }
 
-    fn draw_main(&mut self, ctx: &egui::Context, p: &ThemePalette) {
-        let time = ctx.input(|i| i.time);
+    fn draw_main(&mut self, root: &mut egui::Ui, p: &ThemePalette) {
+        let time = root.input(|i| i.time);
         let is_rec = matches!(self.phase, Phase::Recording | Phase::Listening);
-        let side_margin = if is_compact(ctx) { 16 } else { 28 };
+        let side_margin = if is_compact(root.ctx()) { 16 } else { 28 };
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg).inner_margin(Margin::symmetric(side_margin, 16)))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 // Architectural dot-grid + ambient studio aura behind the workspace
                 paint_studio_backdrop(ui.painter(), ui.max_rect().expand(28.0), p, is_rec, time);
 
@@ -1170,10 +1171,10 @@ impl CronistaApp {
                         });
                     });
                 });
-                if main_scroll.state.offset.y > 2.0 {
+                if main_scroll.state.clamped_offset().y > 2.0 {
                     paint_scroll_fade(ui.painter(), main_scroll.inner_rect, p.bg, 22.0, true);
                 }
-                if main_scroll.state.offset.y + main_scroll.inner_rect.height()
+                if main_scroll.state.clamped_offset().y + main_scroll.inner_rect.height()
                     < main_scroll.content_size.y - 2.0
                 {
                     paint_scroll_fade(ui.painter(), main_scroll.inner_rect, p.bg, 28.0, false);
@@ -1459,7 +1460,7 @@ impl CronistaApp {
                             // Center the timecode + hint block on the 94 px record button.
                             ui.spacing_mut().item_spacing.y = 2.0;
                             let wrap_w = ui.available_width();
-                            let (timer_h, hint_h) = ui.fonts(|f| {
+                            let (timer_h, hint_h) = ui.ctx().fonts_mut(|f| {
                                 (
                                     f.row_height(&semibold(48.0)),
                                     f.layout(hint.clone(), FontId::proportional(13.0), p.text2, wrap_w)
@@ -1483,7 +1484,7 @@ impl CronistaApp {
                     // Right-aligned live organic center-outward LED matrix (wakes on hover & voice!)
                     if show_wave {
                         let hover_mix = ui.ctx().animate_bool_with_time(
-                            egui::Id::new("deck_matrix_hover"),
+                            egui::Id::unique("deck_matrix_hover"),
                             self.deck_hovered,
                             0.45,
                         );
@@ -1608,7 +1609,7 @@ impl CronistaApp {
                                             TextEdit::singleline(&mut self.chip_draft)
                                                 .desired_width(88.0)
                                                 .min_size(vec2(88.0, CONTROL_H))
-                                                .vertical_align(Align::Center),
+                                                .align(egui::Align2::LEFT_CENTER),
                                         );
                                         if ed.lost_focus()
                                             || ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2254,7 +2255,7 @@ impl CronistaApp {
         // Centered content inside the drop canvas with generous balanced top & bottom breathing room
         let content_h = 180.0_f32;
         let top_pad = ((card_rect.height() - content_h) * 0.5).max(20.0);
-        ui.allocate_new_ui(
+        ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(Rect::from_min_max(
                     pos2(card_rect.left() + 28.0, card_rect.top() + top_pad),
@@ -2558,8 +2559,8 @@ impl CronistaApp {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
             let busy = self.phase != Phase::Idle;
-            let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("dropzone"))
+            let screen = ctx.content_rect();
+            egui::Area::new(egui::Id::unique("dropzone"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(screen.min)
                 .show(ctx, |ui| {
@@ -2579,7 +2580,7 @@ impl CronistaApp {
                         screen.center(),
                         vec2(frame_rect.width().min(540.0), 188.0),
                     );
-                    ui.allocate_new_ui(
+                    ui.scope_builder(
                         egui::UiBuilder::new()
                             .max_rect(card_rect)
                             .layout(Layout::top_down(Align::Center)),
@@ -2622,7 +2623,7 @@ impl CronistaApp {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect()
         });
         if !dropped.is_empty() {
@@ -2632,7 +2633,7 @@ impl CronistaApp {
         // Toast pill
         if let Some(toast) = &self.toast {
             if Instant::now() < toast.until {
-                egui::Area::new(egui::Id::new("toast"))
+                egui::Area::new(egui::Id::unique("toast"))
                     .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -22.0))
                     .show(ctx, |ui| {
                         Frame::new()
@@ -2675,7 +2676,9 @@ impl CronistaApp {
 }
 
 impl eframe::App for CronistaApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// Runs before every frame and also while the window is hidden (for example minimized
+    /// during a recording), so engine events keep being handled. It must not show any UI.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
 
         if self.last_ram_check.elapsed() >= Duration::from_secs(2) {
@@ -2701,13 +2704,6 @@ impl eframe::App for CronistaApp {
             self.smoothed_audio_level = 0.0;
         }
 
-        let palette = palette_for(&self.theme_id, self.system_dark);
-        self.draw_header(ctx, &palette);
-        self.draw_sidebar(ctx, &palette);
-        self.draw_main(ctx, &palette);
-        self.draw_overlays(ctx, &palette);
-        handle_frameless_resize(ctx, &palette);
-
         let is_animating_fast = matches!(
             self.phase,
             Phase::Recording | Phase::Listening | Phase::Finishing
@@ -2723,6 +2719,16 @@ impl eframe::App for CronistaApp {
             // Very gentle low-CPU tick (~12 fps) for the subtle 4.6s resting heartbeat
             ctx.request_repaint_after(Duration::from_millis(85));
         }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let palette = palette_for(&self.theme_id, self.system_dark);
+        self.draw_header(ui, &palette);
+        self.draw_sidebar(ui, &palette);
+        self.draw_main(ui, &palette);
+        let ctx = ui.ctx().clone();
+        self.draw_overlays(&ctx, &palette);
+        handle_frameless_resize(&ctx, &palette);
     }
 }
 
@@ -2806,10 +2812,10 @@ fn handle_frameless_resize(ctx: &egui::Context, p: &ThemePalette) {
     if is_max {
         return;
     }
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("window_outline"),
+        egui::Id::unique("window_outline"),
     ))
     .rect_stroke(
         screen,

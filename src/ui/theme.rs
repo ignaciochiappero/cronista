@@ -327,5 +327,5 @@ pub fn apply_to_egui(ctx: &egui::Context, p: &ThemePalette) {
         floating: true,
         ..egui::style::ScrollStyle::thin()
     };
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }
