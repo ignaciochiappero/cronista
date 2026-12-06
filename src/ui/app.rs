@@ -1297,45 +1297,39 @@ impl CronistaApp {
                         });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (badge_dot, badge_bg, badge_fg, badge_txt) = match self.phase {
-                            Phase::Recording => (
+                        let badge = match self.phase {
+                            Phase::Recording => Some((
                                 p.rec,
                                 p.rec_soft,
                                 p.rec_text,
                                 if s.is_es { "EN GRABACIÓN" } else { "ON AIR · REC" },
-                            ),
-                            Phase::Listening => (
+                            )),
+                            Phase::Listening => Some((
                                 p.warn,
                                 p.surface2,
                                 p.warn,
                                 if s.is_es { "INICIANDO" } else { "ARMING" },
-                            ),
-                            Phase::Finishing => (
+                            )),
+                            Phase::Finishing => Some((
                                 p.warn,
                                 p.surface2,
                                 p.warn,
                                 if s.is_es { "PROCESANDO" } else { "FINALIZING" },
-                            ),
-                            Phase::Idle => {
-                                if self.importing.is_some() {
-                                    (
-                                        p.accent,
-                                        p.accent_soft,
-                                        p.accent_text,
-                                        if s.is_es { "TRANSCRIBIENDO" } else { "TRANSCRIBING" },
-                                    )
-                                } else {
-                                    (
-                                        p.ok,
-                                        p.bg,
-                                        p.text3,
-                                        if s.is_es { "ESTUDIO LOCAL" } else { "LOCAL STUDIO" },
-                                    )
-                                }
-                            }
+                            )),
+                            Phase::Idle if self.importing.is_some() => Some((
+                                p.accent,
+                                p.accent_soft,
+                                p.accent_text,
+                                if s.is_es { "TRANSCRIBIENDO" } else { "TRANSCRIBING" },
+                            )),
+                            Phase::Idle => None,
                         };
-                        // The badge only repeats what the record button shows, so it is left
-                        // out when it does not fit beside the mode switcher.
+                        // The badge shows only while something is happening. It only repeats what
+                        // the record button shows, so it is also left out when it does not fit
+                        // beside the mode switcher.
+                        let Some((badge_dot, badge_bg, badge_fg, badge_txt)) = badge else {
+                            return;
+                        };
                         let badge_font = FontId::monospace(10.5);
                         let badge_w = ui
                             .painter()
