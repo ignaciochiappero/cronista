@@ -122,6 +122,7 @@ pub struct CronistaApp {
     allow_close: bool,
     /// The pointer left the window since the last pass. See `pointer_reentry`.
     pointer_left: bool,
+    pointer_reentry: pointer_reentry::PointerReentry,
     deck_hovered: bool,
     smoothed_audio_level: f32,
 }
@@ -209,6 +210,7 @@ impl CronistaApp {
             last_ram_check: Instant::now(),
             allow_close: false,
             pointer_left: false,
+            pointer_reentry: pointer_reentry::PointerReentry::default(),
             deck_hovered: false,
             smoothed_audio_level: 0.0,
         })
@@ -2675,7 +2677,7 @@ impl CronistaApp {
 
 impl eframe::App for CronistaApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        self.pointer_left |= pointer_reentry::on_raw_input(raw_input);
+        self.pointer_left |= self.pointer_reentry.on_raw_input(raw_input);
     }
 
     /// Runs before every frame and also while the window is hidden (for example minimized
@@ -2832,30 +2834,47 @@ fn handle_frameless_resize(ctx: &egui::Context, p: &ThemePalette) {
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
         return;
     };
+    let Some(dir) = resize_edge(screen, pos) else {
+        return;
+    };
+
+    use egui::{CursorIcon, ResizeDirection, ViewportCommand};
+    ctx.set_cursor_icon(match dir {
+        ResizeDirection::NorthWest | ResizeDirection::SouthEast => CursorIcon::ResizeNwSe,
+        ResizeDirection::NorthEast | ResizeDirection::SouthWest => CursorIcon::ResizeNeSw,
+        ResizeDirection::West | ResizeDirection::East => CursorIcon::ResizeHorizontal,
+        ResizeDirection::North | ResizeDirection::South => CursorIcon::ResizeVertical,
+    });
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+    }
+}
+
+/// Which window edge or corner a pointer at `pos` grabs, in a window whose content covers
+/// `screen`. A pointer outside the window grabs none: a press can only be there when its
+/// position is stale, and resizing then would drag the window from a corner the user never
+/// touched.
+pub fn resize_edge(screen: egui::Rect, pos: egui::Pos2) -> Option<egui::ResizeDirection> {
+    use egui::ResizeDirection;
+
+    if !screen.contains(pos) {
+        return None;
+    }
     let edge = 5.0;
     let left = pos.x <= screen.left() + edge;
     let right = pos.x >= screen.right() - edge;
     let top = pos.y <= screen.top() + edge;
     let bottom = pos.y >= screen.bottom() - edge;
-
-    use egui::{CursorIcon, ResizeDirection, ViewportCommand};
-    let dir = match (left, right, top, bottom) {
-        (true, _, true, _) => Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe)),
-        (_, true, true, _) => Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw)),
-        (true, _, _, true) => Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw)),
-        (_, true, _, true) => Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe)),
-        (true, _, _, _) => Some((ResizeDirection::West, CursorIcon::ResizeHorizontal)),
-        (_, true, _, _) => Some((ResizeDirection::East, CursorIcon::ResizeHorizontal)),
-        (_, _, true, _) => Some((ResizeDirection::North, CursorIcon::ResizeVertical)),
-        (_, _, _, true) => Some((ResizeDirection::South, CursorIcon::ResizeVertical)),
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(ResizeDirection::NorthWest),
+        (_, true, true, _) => Some(ResizeDirection::NorthEast),
+        (true, _, _, true) => Some(ResizeDirection::SouthWest),
+        (_, true, _, true) => Some(ResizeDirection::SouthEast),
+        (true, _, _, _) => Some(ResizeDirection::West),
+        (_, true, _, _) => Some(ResizeDirection::East),
+        (_, _, true, _) => Some(ResizeDirection::North),
+        (_, _, _, true) => Some(ResizeDirection::South),
         _ => None,
-    };
-
-    if let Some((resize_dir, cursor)) = dir {
-        ctx.set_cursor_icon(cursor);
-        if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(ViewportCommand::BeginResize(resize_dir));
-        }
     }
 }
 
