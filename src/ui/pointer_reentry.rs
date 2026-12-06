@@ -9,7 +9,12 @@
 //!
 //! So once the pointer has left, the window is sent a mouse move far outside it
 //! ([`forget_cursor_position`]), and the next real move never looks like a repeat. egui is told
-//! that the pointer is gone instead of seeing that far position ([`on_raw_input`]).
+//! that the pointer is gone instead of seeing that far position ([`PointerReentry`]).
+//!
+//! The far move can be handled after a real move, for example when the cursor came back while it
+//! was on its way. egui-winit then gives the next click the far position, which egui would take
+//! as a click above and to the left of the window, where it starts a window resize. Such a click
+//! is moved to the last real position of the pointer instead.
 
 /// Where the far mouse move goes, in physical pixels from the window's top-left corner, on both
 /// axes. No cursor is ever there, and it fits the signed 16-bit coordinates of a mouse move.
@@ -26,21 +31,49 @@ pub fn far_outside_lparam() -> isize {
     (word << 16) | word
 }
 
-/// Call from `App::raw_input_hook`. Turns the far mouse move into [`egui::Event::PointerGone`],
-/// and returns whether the pointer left the window in this input.
-pub fn on_raw_input(raw: &mut egui::RawInput) -> bool {
-    let left = raw
-        .events
-        .iter()
-        .any(|event| matches!(event, egui::Event::PointerGone));
-    for event in &mut raw.events {
-        if matches!(event, egui::Event::PointerMoved(pos)
-            if pos.x <= FAR_OUTSIDE_POINTS && pos.y <= FAR_OUTSIDE_POINTS)
-        {
-            *event = egui::Event::PointerGone;
-        }
+fn is_far(pos: egui::Pos2) -> bool {
+    pos.x <= FAR_OUTSIDE_POINTS && pos.y <= FAR_OUTSIDE_POINTS
+}
+
+/// Keeps the far mouse move out of egui's input. Lives as long as the window.
+#[derive(Debug, Default)]
+pub struct PointerReentry {
+    /// Where the pointer last really was in the window, until it leaves.
+    last_real_pos: Option<egui::Pos2>,
+}
+
+impl PointerReentry {
+    /// Call from `App::raw_input_hook`. Turns the far mouse move into
+    /// [`egui::Event::PointerGone`] and moves a click at the far position to where the pointer
+    /// really is, or drops it when that is unknown. Returns whether the pointer left the window
+    /// in this input.
+    pub fn on_raw_input(&mut self, raw: &mut egui::RawInput) -> bool {
+        let mut left = false;
+        raw.events.retain_mut(|event| match event {
+            egui::Event::PointerGone => {
+                left = true;
+                self.last_real_pos = None;
+                true
+            }
+            egui::Event::PointerMoved(pos) if is_far(*pos) => {
+                *event = egui::Event::PointerGone;
+                true
+            }
+            egui::Event::PointerMoved(pos) => {
+                self.last_real_pos = Some(*pos);
+                true
+            }
+            egui::Event::PointerButton { pos, .. } if is_far(*pos) => match self.last_real_pos {
+                Some(real) => {
+                    *pos = real;
+                    true
+                }
+                None => false,
+            },
+            _ => true,
+        });
+        left
     }
-    left
 }
 
 /// Call from `App::logic` once the pointer has left the window: sends the window the far mouse
