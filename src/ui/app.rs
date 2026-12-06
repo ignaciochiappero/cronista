@@ -14,6 +14,7 @@ use crate::library::{RecordingDetail, RecordingSummary};
 use crate::settings::{RecordMode, THEMES};
 use crate::ui::i18n::{strings, theme_name, tour_steps};
 use crate::ui::icons::{paint_cronista_logo, paint_icon, Icon};
+use crate::ui::pointer_reentry;
 use crate::ui::theme::{apply_to_egui, palette_for, ThemePalette};
 use crate::ui::widgets::{
     action_button, action_button_styled, control_row, dashed_import_tile, dot_matrix_loader,
@@ -119,6 +120,8 @@ pub struct CronistaApp {
     ram_mb: f64,
     last_ram_check: Instant,
     allow_close: bool,
+    /// The pointer left the window since the last pass. See `pointer_reentry`.
+    pointer_left: bool,
     deck_hovered: bool,
     smoothed_audio_level: f32,
 }
@@ -205,6 +208,7 @@ impl CronistaApp {
             ram_mb: current_ram_mb(),
             last_ram_check: Instant::now(),
             allow_close: false,
+            pointer_left: false,
             deck_hovered: false,
             smoothed_audio_level: 0.0,
         })
@@ -2670,9 +2674,16 @@ impl CronistaApp {
 }
 
 impl eframe::App for CronistaApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.pointer_left |= pointer_reentry::on_raw_input(raw_input);
+    }
+
     /// Runs before every frame and also while the window is hidden (for example minimized
     /// during a recording), so engine events keep being handled. It must not show any UI.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if std::mem::take(&mut self.pointer_left) {
+            pointer_reentry::forget_cursor_position(frame);
+        }
         self.drain_events(ctx);
 
         if self.last_ram_check.elapsed() >= Duration::from_secs(2) {

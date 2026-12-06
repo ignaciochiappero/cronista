@@ -513,6 +513,7 @@ dependencies = [
  "ndarray",
  "ort",
  "printpdf",
+ "raw-window-handle",
  "regex",
  "rfd",
  "rusqlite",
