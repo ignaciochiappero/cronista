@@ -13,7 +13,7 @@
   <Identity
       Name="IgnacioChiappero.CronistaLocalTranscriber"
       Publisher="CN=DEE870D0-8BAD-4976-A381-11C73D0B2022"
-      Version="1.2.0.0"
+      Version="1.2.1.0"
       ProcessorArchitecture="x64" />
 
   <Properties>
