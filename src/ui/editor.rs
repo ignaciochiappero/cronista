@@ -316,7 +316,7 @@ impl Editor {
     }
 
     fn handle_keys(&mut self, ui: &Ui) {
-        if ui.ctx().wants_keyboard_input() {
+        if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
         let (space, s, del, undo, redo, left, right, home, end, esc, shift) = ui.input(|i| {
@@ -432,7 +432,7 @@ impl Editor {
     fn draw_frame(&mut self, ui: &mut Ui, p: &ThemePalette) {
         let w = ui.available_width();
         // Leave room for the tools, timeline and footer in short windows.
-        let room = (ui.ctx().screen_rect().height() - 510.0).clamp(150.0, 300.0);
+        let room = (ui.ctx().content_rect().height() - 510.0).clamp(150.0, 300.0);
         let h = (w * 9.0 / 16.0).min(room);
         let (row, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         let rect = Rect::from_center_size(row.center(), vec2(h * 16.0 / 9.0, h));

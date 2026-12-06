@@ -14,9 +14,11 @@ fn run_in_window(width: f32, mut add: impl FnMut(&mut Ui)) {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 400.0))),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| add(ui));
-        });
+        // No renderer here, so the texture uploads are dropped on purpose.
+        ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| add(ui));
+        })
+        .drop_without_applying_deltas();
     }
 }
 

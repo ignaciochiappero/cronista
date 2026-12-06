@@ -35,10 +35,10 @@ pub fn control_row<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R
 /// The unit's width is measured on the previous frame (the first frame is redrawn at once).
 pub fn keep_together<R>(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl egui::AsIdSalt,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
-    let id = ui.id().with(id_salt);
+    let id = ui.scope_id().with(id_salt);
     let last_width: Option<f32> = ui.data(|d| d.get_temp(id));
     match last_width {
         Some(width) => {
@@ -610,12 +610,12 @@ pub fn record_button(
     );
     let hovered = enabled && resp.hovered();
     let hover_mix = ui.ctx().animate_bool_with_time(
-        egui::Id::new("voice_orb_hover"),
+        egui::Id::unique("voice_orb_hover"),
         hovered,
         0.45,
     );
     let active_mix = ui.ctx().animate_bool_with_time(
-        egui::Id::new("voice_orb_active"),
+        egui::Id::unique("voice_orb_active"),
         active,
         0.38,
     );
