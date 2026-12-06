@@ -63,23 +63,6 @@ pub fn parakeet_model_dir() -> PathBuf {
             return in_cwd;
         }
     }
-    // Check HuggingFace hub cache if already downloaded by onnx-asr
-    if let Some(home) = dirs::home_dir() {
-        let snapshots = home
-            .join(".cache")
-            .join("huggingface")
-            .join("hub")
-            .join("models--istupakov--parakeet-tdt-0.6b-v3-onnx")
-            .join("snapshots");
-        if let Ok(entries) = std::fs::read_dir(&snapshots) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.join("encoder-model.int8.onnx").is_file() {
-                    return p;
-                }
-            }
-        }
-    }
     data_dir().join(&rel)
 }
 

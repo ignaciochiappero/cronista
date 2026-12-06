@@ -112,6 +112,9 @@ fn xml_escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            // XML 1.0 forbids these; Word refuses a document that contains them.
+            '\t' | '\n' | '\r' => out.push(ch),
+            c if c < '\u{20}' || c == '\u{fffe}' || c == '\u{ffff}' => {}
             _ => out.push(ch),
         }
     }
