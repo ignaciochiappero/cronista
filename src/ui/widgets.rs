@@ -55,6 +55,45 @@ pub fn keep_together<R>(
     inner
 }
 
+/// Lays out a row with `trailing` controls on the right and a wrapping `note` in the space left
+/// of them. When that space is narrower than `min_note_w`, the note gets a full-width row of its
+/// own below the controls, instead of wrapping a word or a letter per line.
+///
+/// Trailing controls that do not fit wrap onto another right-aligned row instead of spilling
+/// past the left edge. Their text does not wrap, so each one moves as a whole.
+pub fn row_with_note<R>(
+    ui: &mut Ui,
+    min_note_w: f32,
+    trailing: impl FnOnce(&mut Ui) -> R,
+    note: impl FnOnce(&mut Ui),
+) -> R {
+    let mut note = Some(note);
+    let result = ui
+        .horizontal(|ui| {
+            let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
+            ui.with_layout(layout, |ui| {
+                let note_wrap_mode = ui.style().wrap_mode;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                let result = trailing(ui);
+                if ui.available_size_before_wrap().x >= min_note_w {
+                    if let Some(note) = note.take() {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.style_mut().wrap_mode = note_wrap_mode;
+                            note(ui);
+                        });
+                    }
+                }
+                result
+            })
+            .inner
+        })
+        .inner;
+    if let Some(note) = note {
+        note(ui);
+    }
+    result
+}
+
 /// Splits pills of the given `widths`, separated by `gap`, into rows no wider than `max_w`.
 /// Returns the index range of each row; a pill wider than `max_w` gets a row of its own.
 pub fn pill_rows(widths: &[f32], gap: f32, max_w: f32) -> Vec<std::ops::Range<usize>> {

@@ -10,7 +10,7 @@ use crate::timeline::Timeline;
 use crate::ui::i18n::Strings;
 use crate::ui::icons::{paint_icon, Icon};
 use crate::ui::theme::ThemePalette;
-use crate::ui::widgets::{action_button_styled, control_row, ghost_button, CONTROL_H};
+use crate::ui::widgets::{action_button_styled, control_row, ghost_button, row_with_note, CONTROL_H};
 use egui::{
     pos2, vec2, Align, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Frame, Image,
     Key, Layout, Margin, Painter, Rect, Response, RichText, Sense, Shape, Stroke, TextureHandle,
@@ -35,6 +35,9 @@ const MIN_SPAN: f64 = 2.0;
 const RULER_H: f32 = 22.0;
 const STRIP_H: f32 = 54.0;
 const WAVE_H: f32 = 86.0;
+/// Narrowest the footer hint may get beside the buttons (about two lines) before it moves below
+/// them.
+const MIN_HINT_W: f32 = 300.0;
 /// Corner radius of the timeline body (thumbnails and waveform).
 const BODY_RADIUS: u8 = 10;
 
@@ -708,11 +711,13 @@ impl Editor {
     fn draw_footer(&mut self, ui: &mut Ui, p: &ThemePalette, s: &Strings) -> Option<EditorAction> {
         let mut action = None;
         let kept = self.timeline.kept_seconds();
-        ui.horizontal(|ui| {
-            ui.set_min_height(CONTROL_H + 2.0);
-            let hint = self.notice.clone().unwrap_or_else(|| s.editor_hint.to_string());
-            let hint_color = if self.notice.is_some() { p.danger } else { p.text3 };
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let hint = self.notice.clone().unwrap_or_else(|| s.editor_hint.to_string());
+        let hint_color = if self.notice.is_some() { p.danger } else { p.text3 };
+        row_with_note(
+            ui,
+            MIN_HINT_W,
+            |ui| {
+                ui.set_min_height(CONTROL_H + 2.0);
                 if action_button_styled(ui, Icon::Check, s.transcribe_selection, true, true, None, p).clicked() {
                     if kept <= 0.0 {
                         self.notice = Some(s.nothing_selected.to_string());
@@ -731,11 +736,11 @@ impl Editor {
                         .size(12.5)
                         .color(p.text2),
                 );
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(hint_color)).wrap());
-                });
-            });
-        });
+            },
+            |ui| {
+                ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(hint_color)).wrap());
+            },
+        );
         action
     }
 }
