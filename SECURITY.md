@@ -1,12 +1,12 @@
 # Security
 
-Cronista records your screen and what is said. This document describes its architecture, threat model, network activity, local storage, external processes, and known limits as implemented in **Cronista 1.1.0** (native Rust), so users, enterprise security teams, and Microsoft Store reviewers can verify every claim directly against the source code.
+Cronista records your screen and what is said. This document describes its architecture, threat model, network activity, local storage, external processes, and known limits as implemented in **Cronista 1.2.0** (native Rust), so users, enterprise security teams, and Microsoft Store reviewers can verify every claim directly against the source code.
 
 ## Supported versions & reporting a vulnerability
 
 | Version | Status |
 |---------|--------|
-| `1.x` (native Rust) | Supported — security fixes are released for the latest version only (`1.1.0+` recommended) |
+| `1.x` (native Rust) | Supported — security fixes are released for the latest version only (`1.2.0+` recommended) |
 | `<= 0.8.x` (legacy Python / WebView2) | End of life — no longer maintained |
 
 Please report vulnerabilities privately rather than opening a public issue: use **Report a vulnerability** in the **Security** tab of this repository.
@@ -18,7 +18,7 @@ Please report vulnerabilities privately rather than opening a public issue: use 
 | Does it send anything over the network? | No audio, video, transcripts, telemetry, crash reports, update checks, or analytics ever leave your machine. There are no accounts and no cloud APIs. The only outbound HTTPS requests are optional, user-initiated one-time downloads of the local speech runtime/models, all pinned to immutable URLs/commits and SHA-256 verified (see [Network activity & downloaded components](#network-activity--downloaded-components)). |
 | What does it record? | Only between pressing **Record** and **Stop** (max 4 hours per session): in **Screen + Audio** mode, your entire primary monitor, your chosen microphone, and—when **Computer sound** is enabled—all system audio output; in **Audio only** mode, only microphone and optional system audio (no screen capture). |
 | Does it read other files? | Only audio/video files you explicitly drop onto the window or select in the native Windows file dialog (**Transcribe a file**). Cronista reads those files in place with FFmpeg restricted to local files (`-protocol_whitelist file`), and never modifies, moves, copies, or deletes them. |
-| Does it open network ports, run a web browser, or spawn a shell (`cmd.exe`)? | No. Cronista 1.1.0 is a standalone native Rust desktop executable (`eframe`/`egui`). It embeds no web browser/WebView2, listens on no TCP/UDP ports, and never invokes `cmd.exe` or PowerShell. |
+| Does it open network ports, run a web browser, or spawn a shell (`cmd.exe`)? | No. Cronista 1.2.0 is a standalone native Rust desktop executable (`eframe`/`egui`). It embeds no web browser/WebView2, listens on no TCP/UDP ports, and never invokes `cmd.exe` or PowerShell. |
 | Does it need administrator rights? | No. Both the Inno Setup installer (`PrivilegesRequired=lowest`) and the Microsoft Store MSIX package install per-user without elevation. |
 | Is the installer or executable code-signed? | The GitHub Release `.exe` / `.zip` is not yet Authenticode-signed (verify `SHA256SUMS.txt` or build from source). Microsoft Store MSIX packages (`msix/`) are signed by Microsoft upon Store certification. |
 
