@@ -64,11 +64,13 @@ Upload `msix\out\Cronista_1.1.0.0_x64.msix` in Partner Center under **Packages**
   `https://github.com/ignaciochiappero/cronista/blob/main/SECURITY.md`
 - **Category:** Productivity / Utilities & tools
 - **Age Rating (IARC):** All ages (E / 3+) — no user-generated online content, no purchases, no ads, no tracking.
-- **Screenshots:** Use `docs/screenshot.png` (EN) and `docs/screenshot-es.png` (ES).
+- **Screenshots:** Upload the six 1920x1080 images in `msix/store-screenshots/en` to the English listing and the six in `msix/store-screenshots/es` to the Spanish one, in file-name order.
 
 ### Restricted Capability Justification (`runFullTrust`) — Paste into Partner Center
 
-> Cronista is a native Rust Win32 screen and audio recording application with offline speech-to-text transcription. It requires `runFullTrust` to: (1) capture the primary display via Windows Graphics Capture (`gfxcapture`) and H.264 encoding (hardware Media Foundation `h264_mf`, falling back to a software encoder on PCs where it fails) through the bundled LGPL `ffmpeg.exe` process; (2) capture system playback audio via Windows WASAPI loopback and stream audio over owner-only local named pipes; and (3) open user-selected recordings and exports via native Win32 Shell APIs (`ShellExecuteW` / `SHOpenFolderAndSelectItems`).
+The field takes at most 500 characters; this text has 423.
+
+> Cronista is a native Rust Win32 screen and audio recorder with offline speech-to-text. It needs runFullTrust to: (1) capture the display with Windows Graphics Capture and encode H.264 through the bundled LGPL ffmpeg.exe; (2) capture system audio with WASAPI loopback and pass it over owner-only local named pipes; (3) open the user's recordings and exports with Win32 Shell APIs (ShellExecuteW, SHOpenFolderAndSelectItems).
 
 ### Notes for Certification Reviewers
 
