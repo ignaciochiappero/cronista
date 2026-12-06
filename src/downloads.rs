@@ -55,6 +55,24 @@ pub fn missing(folder: &Path, files: &[RemoteFile]) -> Vec<RemoteFile> {
         .collect()
 }
 
+/// Checks every file in `folder` against its pinned SHA-256 before it is loaded.
+/// A file that fails is removed, so the next start downloads a clean copy.
+pub fn verify(folder: &Path, files: &[RemoteFile]) -> Result<(), String> {
+    for file in files {
+        let path = folder.join(&file.name);
+        let matches = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == file.size)
+            && sha256_file(&path, 1 << 20).is_ok_and(|h| h.eq_ignore_ascii_case(&file.sha256));
+        if !matches {
+            let _ = fs::remove_file(&path);
+            return Err(format!(
+                "{} failed its integrity check and was removed; restart Cronista to download it again",
+                file.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn sha256_file(path: &Path, chunk_size: usize) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();

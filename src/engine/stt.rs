@@ -58,6 +58,19 @@ pub const ORT_WIN_WHEEL_SIZE: u64 = 16_698_767;
 pub const ORT_WIN_WHEEL_SHA256: &str =
     "efe7456952c243a05a53d5b8732953625144642c2f3989094277f6217f0c0c40";
 
+/// Hash-checks a model folder against its pinned files the first time it is loaded in
+/// this run; later loads (after an idle unload) skip the check.
+fn verify_once(folder: &Path, files: &[RemoteFile]) -> Result<(), String> {
+    static VERIFIED: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+    let verified = VERIFIED.get_or_init(|| Mutex::new(Vec::new()));
+    if verified.lock().unwrap().iter().any(|p| p == folder) {
+        return Ok(());
+    }
+    crate::downloads::verify(folder, files)?;
+    verified.lock().unwrap().push(folder.to_path_buf());
+    Ok(())
+}
+
 pub fn parakeet_files() -> Vec<RemoteFile> {
     vec![
         RemoteFile::new(
@@ -427,6 +440,7 @@ impl ParakeetModel {
                 folder.display()
             ));
         }
+        verify_once(folder, &parakeet_files())?;
 
         let (vocab, _) = load_vocab(&vocab_path)?;
         let blank_id = (vocab.len() as i32) - 1;
@@ -654,6 +668,7 @@ impl CanaryModel {
         if !enc_path.is_file() || !dec_path.is_file() || !vocab_path.is_file() {
             return Err(format!("Canary model files missing in {}", folder.display()));
         }
+        verify_once(folder, &canary_files())?;
         let (vocab, token_to_id) = load_vocab(&vocab_path)?;
         let encoder = Mutex::new(build_session(&enc_path, threads)?);
         let decoder = Mutex::new(build_session(&dec_path, threads)?);

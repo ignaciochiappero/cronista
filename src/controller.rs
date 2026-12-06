@@ -1707,8 +1707,23 @@ pub fn is_direct_child_dir(folder: &Path, root: &Path) -> bool {
 /// Returns true only when `path` is an existing regular file with an allowlisted audio/video
 /// extension and no URI scheme or NTFS Alternate Data Stream (`:`) suffix (defense-in-depth so
 /// `ShellExecuteW` never launches executables, scripts, ADS streams, or URIs).
+/// True for UNC shares (`\\host\share`, `\\?\UNC\...`) and device paths (`\\.\...`).
+/// Touching one makes Windows open an SMB connection and may send the user's NTLM hash.
+/// Only the verbatim local-drive form `\\?\C:\...` is allowed.
+pub fn is_network_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    let Some(rest) = raw.strip_prefix(r"\\") else {
+        return false;
+    };
+    let Some(verbatim) = rest.strip_prefix(r"?\") else {
+        return true;
+    };
+    let bytes = verbatim.as_bytes();
+    !(bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+}
+
 pub fn is_allowed_media_path(path: &Path) -> bool {
-    if !path.is_file() {
+    if is_network_path(path) || !path.is_file() {
         return false;
     }
     let raw = path.to_string_lossy();
