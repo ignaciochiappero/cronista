@@ -1,6 +1,6 @@
 # Third-party notices
 
-Cronista's own source code is licensed under the **MIT License** (see [LICENSE](LICENSE)), except two files ported from Google's gemma-translator that stay under the Apache License 2.0 (see [LICENSE-APACHE](LICENSE-APACHE) and [NOTICE](NOTICE)). Cronista 1.2.1 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
+Cronista's own source code is licensed under the **MIT License** (see [LICENSE](LICENSE)), except two files ported from Google's gemma-translator that stay under the Apache License 2.0 (see [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) and [NOTICE](NOTICE)). Cronista 1.2.1 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
 
 ## Speech models (downloaded on demand, not bundled in the installer)
 

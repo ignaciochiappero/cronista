@@ -3,7 +3,7 @@
 //!
 //! Ported from gemma-translator (https://github.com/google-gemma/gemma-translator),
 //! Copyright 2026 Google LLC. Licensed under the Apache License, Version 2.0
-//! (see LICENSE-APACHE and NOTICE).
+//! (see LICENSES/Apache-2.0.txt and NOTICE).
 
 use std::collections::VecDeque;
 
