@@ -45,7 +45,7 @@ BEGIN
             VALUE "FileDescription", "Cronista - Screen & Audio Recorder with Local Live Transcription\0"
             VALUE "FileVersion", "1.2.1.0\0"
             VALUE "InternalName", "Cronista\0"
-            VALUE "LegalCopyright", "Copyright 2026 Ignacio Chiappero (Apache-2.0)\0"
+            VALUE "LegalCopyright", "Copyright 2026 Ignacio Chiappero (MIT)\0"
             VALUE "OriginalFilename", "Cronista.exe\0"
             VALUE "ProductName", "Cronista\0"
             VALUE "ProductVersion", "1.2.1\0"

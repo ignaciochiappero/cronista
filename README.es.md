@@ -101,7 +101,7 @@ Para armar el instalador, sigue los pasos de [Build the installer](README.md#bui
 
 ## Licencia
 
-Cronista es de código abierto, bajo la [Licencia Apache 2.0](LICENSE). Copyright 2026 Nacho Chiappero. Ver [NOTICE](NOTICE).
+Cronista es de código abierto, bajo la [Licencia MIT](LICENSE). Copyright 2026 Ignacio Chiappero. Dos archivos adaptados de gemma-translator de Google, `src/engine/local_agreement.rs` y `src/engine/voice_activity.rs`, siguen bajo la [Licencia Apache 2.0](LICENSE-APACHE). Ver [NOTICE](NOTICE).
 
 Cronista enlaza estáticamente las bibliotecas de Rust de código abierto listadas en [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), ejecuta una instalación externa de FFmpeg y, cuando el usuario lo solicita, descarga ONNX Runtime (MIT), el modelo de voz Parakeet TDT 0.6B v3 de NVIDIA (CC BY 4.0) y opcionalmente Canary 1B v2 de NVIDIA (CC BY 4.0). Consulta [SECURITY.md](SECURITY.md) para el detalle completo de seguridad y auditoría.
 

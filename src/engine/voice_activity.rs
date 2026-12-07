@@ -1,5 +1,9 @@
 //! Energy-based voice activity segmentation for live transcription.
 //! Exact behavioral parity with `cronista/engine/voice_activity.py`.
+//!
+//! Ported from gemma-translator (https://github.com/google-gemma/gemma-translator),
+//! Copyright 2026 Google LLC. Licensed under the Apache License, Version 2.0
+//! (see LICENSE-APACHE and NOTICE).
 
 use std::collections::VecDeque;
 
