@@ -8,7 +8,7 @@ from bavel, a fork of gemma-translator
 (https://github.com/google-gemma/gemma-translator):
 Copyright 2026 Google LLC, licensed under the Apache License, Version 2.0.
 Those two files remain under the Apache License, Version 2.0; a copy is in the
-LICENSE-APACHE file, and at
+LICENSES/Apache-2.0.txt file, and at
 
     http://www.apache.org/licenses/LICENSE-2.0
 

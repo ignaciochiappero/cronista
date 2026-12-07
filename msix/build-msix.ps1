@@ -102,7 +102,7 @@ New-Item -ItemType Directory -Force -Path $layout, (Join-Path $layout "Assets"),
 
 Copy-Item -Force $exePath (Join-Path $layout "Cronista.exe")
 Copy-Item -Force (Join-Path $RepoRoot "LICENSE") $layout
-Copy-Item -Force (Join-Path $RepoRoot "LICENSE-APACHE") $layout
+Copy-Item -Recurse -Force (Join-Path $RepoRoot "LICENSES") $layout
 Copy-Item -Force (Join-Path $RepoRoot "NOTICE") $layout
 Copy-Item -Force (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.md") $layout
 Copy-Item -Force (Join-Path $RepoRoot "PRIVACY.md") $layout

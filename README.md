@@ -113,7 +113,8 @@ Requires Rust (`stable-x86_64-pc-windows-gnu` + MinGW-w64 or `stable-x86_64-pc-w
 cargo build --release
 New-Item -ItemType Directory -Force dist\Cronista | Out-Null
 Copy-Item target\release\cronista.exe dist\Cronista\Cronista.exe
-Copy-Item LICENSE, LICENSE-APACHE, NOTICE, THIRD-PARTY-NOTICES.md dist\Cronista\
+Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md dist\Cronista\
+Copy-Item -Recurse -Force LICENSES dist\Cronista\
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\cronista.iss
 ```
 
@@ -130,7 +131,7 @@ FFmpeg is not bundled in the v1.0.0 installer: Cronista uses `ffmpeg.exe` from `
 
 ## License
 
-Cronista is open source under the [MIT License](LICENSE). Copyright 2026 Ignacio Chiappero. Two files ported from Google's gemma-translator, `src/engine/local_agreement.rs` and `src/engine/voice_activity.rs`, stay under the [Apache License 2.0](LICENSE-APACHE). See [NOTICE](NOTICE).
+Cronista is open source under the [MIT License](LICENSE). Copyright 2026 Ignacio Chiappero. Two files ported from Google's gemma-translator, `src/engine/local_agreement.rs` and `src/engine/voice_activity.rs`, stay under the [Apache License 2.0](LICENSES/Apache-2.0.txt). See [NOTICE](NOTICE).
 
 Cronista statically links the open-source Rust crates listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), invokes an external FFmpeg installation, and on user request downloads ONNX Runtime (MIT), the Parakeet TDT 0.6B v3 speech model by NVIDIA (CC BY 4.0), and optionally the Canary 1B v2 speech model by NVIDIA (CC BY 4.0).
 
