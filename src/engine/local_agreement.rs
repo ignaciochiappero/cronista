@@ -1,5 +1,9 @@
 //! LocalAgreement-n confirmation policy (Macháček et al., arXiv:2307.14743).
 //! Exact behavioral parity with `cronista/engine/local_agreement.py`.
+//!
+//! Ported from gemma-translator (https://github.com/google-gemma/gemma-translator),
+//! Copyright 2026 Google LLC. Licensed under the Apache License, Version 2.0
+//! (see LICENSE-APACHE and NOTICE).
 
 pub fn tokenize(text: Option<&str>) -> Vec<String> {
     match text {
