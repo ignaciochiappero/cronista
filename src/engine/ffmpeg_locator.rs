@@ -102,6 +102,27 @@ fn find_in_path(binary: &str) -> Option<PathBuf> {
     None
 }
 
+/// Fallback install locations checked after the bundled copy and `PATH`. Only folders that
+/// only administrators or the user can write to: any account can create folders at the
+/// root of `C:\`, so a `C:\ffmpeg\bin` fallback would let another user plant `ffmpeg.exe`.
+pub fn common_ffmpeg_locations(local_app_data: &Path, user_profile: &Path) -> Vec<PathBuf> {
+    vec![
+        PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
+        local_app_data
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Links")
+            .join("ffmpeg.exe"),
+        user_profile
+            .join("scoop")
+            .join("apps")
+            .join("ffmpeg")
+            .join("current")
+            .join("bin")
+            .join("ffmpeg.exe"),
+    ]
+}
+
 pub fn find_ffmpeg() -> Option<String> {
     // 1. Bundled next to the executable
     let bundled = app_root().join("ffmpeg").join("ffmpeg.exe");
@@ -119,28 +140,12 @@ pub fn find_ffmpeg() -> Option<String> {
         return Some(p.to_string_lossy().into_owned());
     }
 
-    // 3. Common Windows locations (WinGet, Scoop, C:\ffmpeg)
+    // 3. Common Windows locations (WinGet, Scoop, Program Files)
     #[cfg(windows)]
     {
         let local_app_data = env::var("LOCALAPPDATA").unwrap_or_default();
         let user_profile = env::var("USERPROFILE").unwrap_or_default();
-        let common = [
-            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
-            PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"),
-            PathBuf::from(&local_app_data)
-                .join("Microsoft")
-                .join("WinGet")
-                .join("Links")
-                .join("ffmpeg.exe"),
-            PathBuf::from(&user_profile)
-                .join("scoop")
-                .join("apps")
-                .join("ffmpeg")
-                .join("current")
-                .join("bin")
-                .join("ffmpeg.exe"),
-        ];
-        for p in common {
+        for p in common_ffmpeg_locations(Path::new(&local_app_data), Path::new(&user_profile)) {
             if p.is_file() {
                 return Some(p.to_string_lossy().into_owned());
             }
