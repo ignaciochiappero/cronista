@@ -33,7 +33,7 @@ arboard = "3"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
 ndarray = "0.17"
 rustfft = "6"
-dirs = "6"
+dirs = "7"
 thiserror = "2"
 
 [target.'cfg(windows)'.dependencies]
