@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Cronista
+GenericName=Transcription and Dictation
+Comment=Offline transcription, subtitles and voice dictation
+Exec=cronista
+Icon=cronista
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=transcription;dictation;subtitles;speech;
+StartupWMClass=cronista
+Actions=ToggleDictation;
+
+[Desktop Action ToggleDictation]
+Name=Toggle Dictation
+Exec=cronista --toggle-dictation

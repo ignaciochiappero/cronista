@@ -61,7 +61,8 @@ fn subtitles_on_a_recording_use_the_chosen_encoder() {
 
 #[test]
 fn subtitles_on_an_imported_video_can_use_openh264() {
-    let plan = burn_plan(Some(Path::new(r"C:\clips\talk.mkv")), H264Encoder::OpenH264, 70);
+    let clip = Path::new("clips").join("talk.mkv");
+    let plan = burn_plan(Some(&clip), H264Encoder::OpenH264, 70);
     assert_eq!(plan.output_name, "talk-subtitled.mp4");
     assert_eq!(value_after(&plan.args, "-c:v").as_deref(), Some("libopenh264"));
     assert!(value_after(&plan.args, "-hw_encoding").is_none());

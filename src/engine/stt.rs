@@ -79,6 +79,41 @@ pub fn ort_wheel_file() -> RemoteFile {
     .with_fallbacks(vec![ORT_WIN_WHEEL_URL.to_string()])
 }
 
+/// ONNX Runtime 1.32.0 for Linux x86_64 (manylinux_2_28 wheel from PyPI). Linux users can
+/// also install a system `libonnxruntime.so` (see `find_onnxruntime_lib`).
+pub const ORT_LINUX_WHEEL_URL: &str =
+    "https://files.pythonhosted.org/packages/a3/81/55845186c20cba59f614991f4065dea148e48eeb9749893768c85ce64327/onnxruntime-1.32.0-cp312-cp312-manylinux_2_28_x86_64.whl";
+pub const ORT_LINUX_WHEEL_SIZE: u64 = 27_780_211;
+pub const ORT_LINUX_WHEEL_SHA256: &str =
+    "99e1074c4b2197accd5073052a465361be17b89c093b8ffb6e6bd8f986c52df8";
+
+pub fn ort_linux_wheel_file() -> RemoteFile {
+    RemoteFile::new(
+        "onnxruntime-linux-x64.whl",
+        ORT_LINUX_WHEEL_URL,
+        ORT_LINUX_WHEEL_SIZE,
+        ORT_LINUX_WHEEL_SHA256,
+    )
+}
+
+/// The ONNX Runtime package to download for this platform, or an error when Cronista has
+/// no pinned build for it.
+pub fn platform_ort_wheel() -> Result<RemoteFile, String> {
+    ort_wheel_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn ort_wheel_for(os: &str, arch: &str) -> Result<RemoteFile, String> {
+    match (os, arch) {
+        ("windows", _) => Ok(ort_wheel_file()),
+        ("linux", "x86_64") => Ok(ort_linux_wheel_file()),
+        ("linux", other) => Err(format!(
+            "No ONNX Runtime download is available for Linux {other}. Install onnxruntime from \
+             your distribution (it provides libonnxruntime.so) and restart Cronista."
+        )),
+        (other, _) => Err(format!("ONNX Runtime download is not supported on {other}.")),
+    }
+}
+
 /// Hash-checks a model folder against its pinned files the first time it is loaded in
 /// this run; later loads (after an idle unload) skip the check.
 fn verify_once(folder: &Path, files: &[RemoteFile]) -> Result<(), String> {
@@ -179,6 +214,63 @@ pub fn extract_ort_dlls(zip_path: &Path, dest_dir: &Path) -> Result<(), String> 
     Ok(())
 }
 
+/// Maps a file inside a Linux ONNX Runtime wheel to the name it is installed under in the
+/// runtime folder. The versioned `libonnxruntime.so.X.Y.Z` becomes `libonnxruntime.so`.
+fn linux_ort_target_name(fname: &str) -> Option<&'static str> {
+    let versioned = fname
+        .strip_prefix("libonnxruntime.so.")
+        .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    if fname == "libonnxruntime.so" || versioned {
+        Some("libonnxruntime.so")
+    } else if fname == "libonnxruntime_providers_shared.so" {
+        Some("libonnxruntime_providers_shared.so")
+    } else {
+        None
+    }
+}
+
+/// Extracts the Linux shared libraries from an ONNX Runtime wheel into `dest_dir`.
+pub fn extract_ort_linux_libs(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest_dir).map_err(|e| format!("create runtime dir failed: {e}"))?;
+    let file = fs::File::open(zip_path).map_err(|e| format!("open ort zip failed: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("read ort zip failed: {e}"))?;
+    let mut extracted = false;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("zip entry failed: {e}"))?;
+        let name = entry
+            .name()
+            .map_err(|e| format!("zip entry name failed: {e}"))?
+            .into_owned();
+        let Some(target) = name.rsplit('/').next().and_then(linux_ort_target_name) else {
+            continue;
+        };
+        // Write to a temporary name first so a half-written library is never loaded.
+        let tmp = dest_dir.join(format!("{target}.part"));
+        let mut out =
+            fs::File::create(&tmp).map_err(|e| format!("write {target} failed: {e}"))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("extract {target} failed: {e}"))?;
+        drop(out);
+        fs::rename(&tmp, dest_dir.join(target))
+            .map_err(|e| format!("install {target} failed: {e}"))?;
+        if target == "libonnxruntime.so" {
+            extracted = true;
+        }
+    }
+    if !extracted {
+        return Err("libonnxruntime.so was not found inside the downloaded package.".into());
+    }
+    Ok(())
+}
+
+/// Extracts the ONNX Runtime libraries for the current platform.
+pub fn extract_ort_runtime(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    if cfg!(target_os = "linux") {
+        extract_ort_linux_libs(zip_path, dest_dir)
+    } else {
+        extract_ort_dlls(zip_path, dest_dir)
+    }
+}
+
 /// Locates `onnxruntime.dll` (Windows) or `libonnxruntime.so` (Linux) for `ort` `load-dynamic`.
 pub fn find_onnxruntime_lib() -> Option<PathBuf> {
     // Allow `ORT_DYLIB_PATH` override only in debug/development builds; release builds
@@ -197,11 +289,18 @@ pub fn find_onnxruntime_lib() -> Option<PathBuf> {
     } else {
         "libonnxruntime.so"
     };
-    let candidates = [
+    let mut candidates = vec![
         app_root().join(lib_name),
         app_root().join("runtime").join(lib_name),
         runtime_dir().join(lib_name),
     ];
+    // A distribution-packaged ONNX Runtime (e.g. Arch `onnxruntime-cpu`) is preferred over
+    // nothing, but the app-managed copy above wins so a known version is used when present.
+    if cfg!(target_os = "linux") {
+        for dir in ["/usr/lib", "/usr/lib64", "/usr/local/lib"] {
+            candidates.push(Path::new(dir).join(lib_name));
+        }
+    }
     for c in candidates {
         if c.is_file() {
             return Some(c);
@@ -230,13 +329,21 @@ pub fn ensure_ort_initialized() -> Result<ort::environment::Environment, String>
     ORT_ENV
         .get_or_init(|| {
             let lib = find_onnxruntime_lib().ok_or_else(|| {
-                format!(
-                    "onnxruntime library not found. Place onnxruntime.dll next to cronista.exe or in {}",
-                    runtime_dir().display()
-                )
+                if cfg!(windows) {
+                    format!(
+                        "onnxruntime library not found. Place onnxruntime.dll next to cronista.exe or in {}",
+                        runtime_dir().display()
+                    )
+                } else {
+                    format!(
+                        "onnxruntime library not found. Download the speech model in Cronista, \
+                         install onnxruntime from your distribution, or place libonnxruntime.so in {}",
+                        runtime_dir().display()
+                    )
+                }
             })?;
             ort::init_from(lib)
-                .map_err(|e| format!("Failed to load ONNX Runtime DLL: {e}"))?
+                .map_err(|e| format!("Failed to load the ONNX Runtime library: {e}"))?
                 .build()
                 .map_err(|e| format!("Failed to initialize ONNX Runtime: {e}"))
         })
@@ -973,4 +1080,73 @@ pub fn current_ram_mb() -> f64 {
         }
     }
     0.0
+}
+
+#[cfg(test)]
+mod ort_runtime_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn linux_x86_64_uses_the_pinned_manylinux_wheel() {
+        let wheel = ort_wheel_for("linux", "x86_64").unwrap();
+        assert_eq!(wheel.name, "onnxruntime-linux-x64.whl");
+        assert_eq!(wheel.url, ORT_LINUX_WHEEL_URL);
+        assert!(wheel.url.contains("manylinux") && wheel.url.ends_with("_x86_64.whl"));
+        assert_eq!(wheel.size, ORT_LINUX_WHEEL_SIZE);
+        assert_eq!(wheel.sha256.len(), 64);
+        assert!(crate::downloads::is_safe_download_name(&wheel.name));
+    }
+
+    #[test]
+    fn windows_keeps_the_existing_wheel() {
+        let wheel = ort_wheel_for("windows", "x86_64").unwrap();
+        assert_eq!(wheel.name, ort_wheel_file().name);
+        assert_eq!(wheel.size, ORT_WIN_WHEEL_SIZE);
+    }
+
+    #[test]
+    fn unsupported_linux_arch_explains_the_system_package_route() {
+        let err = ort_wheel_for("linux", "aarch64").unwrap_err();
+        assert!(err.contains("aarch64") && err.contains("libonnxruntime.so"), "{err}");
+    }
+
+    #[test]
+    fn linux_wheel_entries_map_to_stable_names() {
+        assert_eq!(linux_ort_target_name("libonnxruntime.so.1.32.0"), Some("libonnxruntime.so"));
+        assert_eq!(linux_ort_target_name("libonnxruntime.so"), Some("libonnxruntime.so"));
+        assert_eq!(
+            linux_ort_target_name("libonnxruntime_providers_shared.so"),
+            Some("libonnxruntime_providers_shared.so")
+        );
+        assert_eq!(linux_ort_target_name("onnxruntime_pybind11_state.so"), None);
+        assert_eq!(linux_ort_target_name("libonnxruntime.so.1.32.0.debug"), None);
+    }
+
+    #[test]
+    fn extracts_linux_libraries_from_a_wheel() {
+        let dir = tempfile::tempdir().unwrap();
+        let whl = dir.path().join("ort.whl");
+        {
+            let mut zw = zip::ZipWriter::new(fs::File::create(&whl).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, body) in [
+                ("onnxruntime/capi/libonnxruntime.so.1.32.0", "core"),
+                ("onnxruntime/capi/libonnxruntime_providers_shared.so", "shared"),
+                ("onnxruntime/capi/onnxruntime_pybind11_state.so", "python"),
+            ] {
+                zw.start_file(name, opts).unwrap();
+                zw.write_all(body.as_bytes()).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let out = dir.path().join("runtime");
+        extract_ort_linux_libs(&whl, &out).unwrap();
+        assert_eq!(fs::read_to_string(out.join("libonnxruntime.so")).unwrap(), "core");
+        assert_eq!(
+            fs::read_to_string(out.join("libonnxruntime_providers_shared.so")).unwrap(),
+            "shared"
+        );
+        assert!(!out.join("onnxruntime_pybind11_state.so").exists());
+    }
 }

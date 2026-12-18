@@ -107,6 +107,40 @@ cargo build --release
 
 Requires Rust (`stable-x86_64-pc-windows-gnu` + MinGW-w64 or `stable-x86_64-pc-windows-msvc`) and FFmpeg on `PATH` (`winget install ffmpeg`).
 
+### Linux
+
+Voice dictation runs on Linux (X11 and Wayland) with the same models and the same flow: press the shortcut, speak, and the text is typed into the focused window.
+
+```sh
+cargo build --release
+./target/release/cronista
+```
+
+Build requirements: Rust stable, a C compiler, and the ALSA development files (`alsa-lib` on Arch, `libasound2-dev` on Debian/Ubuntu). Runtime pieces:
+
+| | |
+|---|---|
+| ONNX Runtime | Downloaded with the speech model (x86_64), or use your distribution's package (`onnxruntime-cpu` on Arch provides `/usr/lib/libonnxruntime.so`). |
+| A typing tool | Tried in this order. KDE Wayland: `kwtype`, `dotool`, `ydotool`. GNOME Wayland: `dotool`, `ydotool`. Other Wayland: `wtype`, `dotool`, `ydotool`. X11: `xdotool`, `ydotool`. `dotool`/`ydotool` need `/dev/uinput` access. A tool that runs and fails is not followed by another method, so text is never typed twice. With none installed, Cronista falls back to `enigo` typing and then a clipboard paste (Ctrl+Shift+V, previous clipboard restored), which on Wayland only reach X11 (XWayland) windows. |
+| `notify-send` (optional) | Shows "Listening…", how many characters were typed, and errors, since there is no floating HUD or tray icon on Linux. |
+| FFmpeg | Only for recording and importing files, not for dictation. |
+
+Triggers:
+
+- **Global shortcut** (the one chosen in Cronista's dictation settings) is an X11 key grab. It works on X11 sessions, including push-to-talk; on Wayland it only fires while an X11 (XWayland) window has focus, so use the command below instead.
+- **`cronista --toggle-dictation`** starts or stops dictation in the running instance. On Wayland, bind it to a custom shortcut: on KDE, *System Settings → Keyboard → Shortcuts → Add New → Command or Script*.
+- **`pkill -USR2 cronista`** also toggles dictation.
+
+Desktop integration: Wayland compositors take the window icon from a desktop entry, not from the app. Install `packaging/linux/cronista.desktop` and the icon so the launcher, taskbar and window show it:
+
+```sh
+install -Dm755 target/release/cronista ~/.local/bin/cronista
+install -Dm644 packaging/linux/cronista.desktop ~/.local/share/applications/cronista.desktop
+install -Dm644 assets/logo.svg ~/.local/share/icons/hicolor/scalable/apps/cronista.svg
+```
+
+The entry also has a *Toggle Dictation* action (right-click the launcher icon).
+
 ### Build the installer
 
 ```powershell
@@ -126,7 +160,7 @@ FFmpeg is not bundled in the v1.0.0 installer: Cronista uses `ffmpeg.exe` from `
 
 - Only the main screen is recorded, all of it: not another monitor, a single window or a region.
 - Spanish and English are the languages it is made and tested for.
-- Linux has a recorder (microphone only) that has only been tried in WSL; macOS has none.
+- On Linux, voice dictation works (see [Linux](#linux)); the recorder (microphone only) has only been tried in WSL. macOS has neither.
 - There is no automatic update: a new version is a new download.
 
 ## License

@@ -11,15 +11,17 @@ use crate::engine::recorders::{pick_microphone, RecorderSettings, WindowsRecorde
 use crate::engine::video_encoder::{file_probe_args, run_probe, EncoderChoice};
 use crate::engine::session::{RecordingSession, RefinerFactory, SessionEvent};
 use crate::engine::stt::{
-    canary_files, extract_ort_dlls, find_onnxruntime_lib, ort_wheel_file, parakeet_files,
-    CanaryModel, LazyModelManager, ORT_WIN_WHEEL_SIZE,
+    canary_files, extract_ort_runtime, find_onnxruntime_lib, parakeet_files, platform_ort_wheel,
+    CanaryModel, LazyModelManager,
 };
 use crate::engine::transcript::TranscriptionSegment;
 use crate::engine::voices::{line, speakers, SOURCES};
 use crate::engine::wasapi::AudioDevice;
 use crate::export::{write_pdf, write_text_files, write_word};
+#[cfg(windows)]
+use crate::importer::safe_ffmpeg_input_path;
 use crate::importer::{
-    safe_ffmpeg_input_path, tracks_for_retranscription, transcribe_tracks_sequential, ImportError, Track,
+    tracks_for_retranscription, transcribe_tracks_sequential, ImportError, Track,
     MEDIA_EXTENSIONS,
 };
 use crate::language::{default_labels, default_title, language_or_default};
@@ -267,7 +269,8 @@ impl AppController {
             dictation: Mutex::new(None),
         });
 
-        // Start native Windows global voice dictation + system tray host.
+        // Start the global voice dictation host (Windows: hotkey + tray; Linux: hotkey,
+        // `--toggle-dictation` socket and SIGUSR2).
         {
             let initial_lang_es = settings.language.as_deref().unwrap_or("es") == "es";
             let init_cfg = DictationConfig {
@@ -377,10 +380,28 @@ impl AppController {
         }
         self.parakeet_download_stop.store(false, Ordering::Relaxed);
 
-        let need_ort = find_onnxruntime_lib().is_none();
+        let ort_wheel = if find_onnxruntime_lib().is_none() {
+            match platform_ort_wheel() {
+                Ok(wheel) => Some(wheel),
+                Err(message) => {
+                    self.state.lock().unwrap().downloading_parakeet = false;
+                    self.emit(UiEvent::Model(ModelStatus::Missing {
+                        dir: parakeet_model_dir().to_string_lossy().into_owned(),
+                    }));
+                    self.emit(UiEvent::Error {
+                        message,
+                        recording_id: None,
+                    });
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let ort_size = ort_wheel.as_ref().map_or(0, |w| w.size);
         let p_files = parakeet_files();
         let p_total: u64 = p_files.iter().map(|f| f.size).sum();
-        let grand_total = p_total + if need_ort { ORT_WIN_WHEEL_SIZE } else { 0 };
+        let grand_total = p_total + ort_size;
         self.emit(UiEvent::Model(ModelStatus::Downloading {
             done: 0,
             total: grand_total,
@@ -392,9 +413,10 @@ impl AppController {
             let mut last_emit = Instant::now() - Duration::from_secs(1);
             let mut offset = 0u64;
 
-            if need_ort {
+            if let Some(ort_wheel) = ort_wheel {
                 let rt_dir = runtime_dir();
-                let wheel = vec![ort_wheel_file()];
+                let whl_path = rt_dir.join(&ort_wheel.name);
+                let wheel = vec![ort_wheel];
                 let res = download(
                     &rt_dir,
                     &wheel,
@@ -413,8 +435,7 @@ impl AppController {
                 );
                 match res {
                     Ok(()) => {
-                        let whl_path = rt_dir.join("onnxruntime-win-x64.whl");
-                        let extract_res = extract_ort_dlls(&whl_path, &rt_dir);
+                        let extract_res = extract_ort_runtime(&whl_path, &rt_dir);
                         let _ = fs::remove_file(&whl_path);
                         if let Err(err) = extract_res {
                             ctrl.state.lock().unwrap().downloading_parakeet = false;
@@ -427,7 +448,7 @@ impl AppController {
                             });
                             return;
                         }
-                        offset = ORT_WIN_WHEEL_SIZE;
+                        offset = ort_size;
                     }
                     Err(DownloadError::Cancelled) => {
                         ctrl.state.lock().unwrap().downloading_parakeet = false;

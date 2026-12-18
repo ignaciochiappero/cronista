@@ -1,3 +1,6 @@
+// These cases use Windows path semantics (`C:\...` prefixes), so they only run on Windows.
+#![cfg(windows)]
+
 use cronista::engine::ffmpeg_locator::common_ffmpeg_locations;
 use std::path::Path;
 

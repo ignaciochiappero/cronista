@@ -144,6 +144,55 @@ impl Drop for ModelLease {
     }
 }
 
+/// Peak amplitude below which a capture is treated as silence.
+const SPEECH_PEAK_THRESHOLD: f32 = 0.004;
+/// Longest padded utterance sent to Canary (24 s); longer ones go to Parakeet.
+const CANARY_MAX_SAMPLES: usize = 16_000 * 24;
+
+/// True when `samples` (16 kHz mono) are long and loud enough to be worth transcribing.
+fn has_speech(samples: &[f32]) -> bool {
+    let peak = samples.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
+    samples.len() >= MIN_DICTATION_SAMPLES && peak >= SPEECH_PEAK_THRESHOLD
+}
+
+/// Canary is used for the final pass only when it is installed and the utterance is short
+/// enough for its language-locked decoder.
+fn prefers_canary(canary_installed: bool, padded_len: usize) -> bool {
+    canary_installed && padded_len <= CANARY_MAX_SAMPLES
+}
+
+/// Clean final pass over a full utterance, shared by every dictation host.
+/// If Canary 1B v2 is installed, it is preferred for utterances <= 24 s with an explicit
+/// `<|es|>` / `<|en|>` language lock so Spanish never drifts into English; Parakeet is the
+/// fallback. Consumes `lease` so Parakeet is released before Canary loads.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn final_pass(lease: ModelLease, padded: &[f32], lang_es: bool) -> Result<String, String> {
+    let canary_installed =
+        crate::downloads::missing(&canary_model_dir(), &canary_files()).is_empty();
+    if prefers_canary(canary_installed, padded.len()) {
+        let mgr = Arc::clone(&lease.mgr);
+        drop(lease);
+        let lang_code = if lang_es { "es" } else { "en" };
+        match CanaryModel::load(&canary_model_dir(), 4)
+            .and_then(|c| c.recognize_lang(padded, 16_000, lang_code))
+        {
+            Ok(t) => Ok(t),
+            Err(_) => match mgr.acquire_parakeet() {
+                Ok(m) => {
+                    let res = transcribe_samples(m.as_ref(), padded);
+                    mgr.release_parakeet();
+                    res
+                }
+                Err(e) => Err(e),
+            },
+        }
+    } else {
+        let res = transcribe_samples(lease.model.as_ref(), padded);
+        drop(lease);
+        res
+    }
+}
+
 /// Removes microphone DC offset and adds 320 ms of clean silence padding before and after
 /// the utterance so Parakeet/Canary mel normalization and language detection stay accurate
 /// even on short 1–3 s Spanish phrases.
@@ -961,10 +1010,7 @@ mod win_impl {
         }
 
         let all_samples = samples_buf.lock().unwrap().clone();
-        let peak = all_samples
-            .iter()
-            .fold(0.0f32, |acc, &x| acc.max(x.abs()));
-        if all_samples.len() < MIN_DICTATION_SAMPLES || peak < 0.004 {
+        if !has_speech(&all_samples) {
             drop(lease);
             finish_cleanup(&shared, host_hwnd_raw);
             let msg = if cfg.lang_es {
@@ -982,29 +1028,7 @@ mod win_impl {
         shared.set_hud(HudPhase::Transcribing, None);
 
         let padded = prepare_stt_audio(&all_samples);
-        let canary_ready =
-            crate::downloads::missing(&canary_model_dir(), &canary_files()).is_empty();
-        let raw_text = if canary_ready && padded.len() <= 16_000 * 24 {
-            drop(lease);
-            let lang_code = if cfg.lang_es { "es" } else { "en" };
-            match CanaryModel::load(&canary_model_dir(), 4)
-                .and_then(|c| c.recognize_lang(&padded, 16_000, lang_code))
-            {
-                Ok(t) => Ok(t),
-                Err(_) => match shared.model_mgr.acquire_parakeet() {
-                    Ok(m) => {
-                        let res = transcribe_samples(m.as_ref(), &padded);
-                        shared.model_mgr.release_parakeet();
-                        res
-                    }
-                    Err(e) => Err(e),
-                },
-            }
-        } else {
-            let res = transcribe_samples(lease.model.as_ref(), &padded);
-            drop(lease);
-            res
-        };
+        let raw_text = final_pass(lease, &padded, cfg.lang_es);
 
         finish_cleanup(&shared, host_hwnd_raw);
 
@@ -1618,7 +1642,14 @@ mod win_impl {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "dictation_linux.rs"]
+mod linux_impl;
+
+#[cfg(target_os = "linux")]
+pub use linux_impl::DictationHost;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod win_impl {
     use super::*;
 
@@ -1641,4 +1672,28 @@ mod win_impl {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub use win_impl::DictationHost;
+
+#[cfg(test)]
+mod final_pass_tests {
+    use super::*;
+
+    #[test]
+    fn silence_or_too_short_captures_are_not_speech() {
+        assert!(!has_speech(&[]));
+        assert!(!has_speech(&vec![0.5; MIN_DICTATION_SAMPLES - 1]));
+        assert!(!has_speech(&vec![0.003; MIN_DICTATION_SAMPLES * 2]));
+        let mut loud = vec![0.0; MIN_DICTATION_SAMPLES];
+        loud[10] = -0.004;
+        assert!(has_speech(&loud));
+    }
+
+    #[test]
+    fn canary_only_takes_short_utterances_when_installed() {
+        assert!(prefers_canary(true, CANARY_MAX_SAMPLES));
+        assert!(!prefers_canary(true, CANARY_MAX_SAMPLES + 1));
+        assert!(!prefers_canary(false, 16_000));
+        assert_eq!(CANARY_MAX_SAMPLES, 16_000 * 24);
+    }
+}

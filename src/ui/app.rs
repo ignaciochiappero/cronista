@@ -263,6 +263,11 @@ impl CronistaApp {
         });
     }
 
+    /// Closing hides the window only where a tray icon can bring it back (Windows).
+    fn hides_to_tray_on_close(&self) -> bool {
+        cfg!(windows) && self.close_to_tray
+    }
+
     fn current_labels(&self) -> HashMap<String, String> {
         let mut labels = default_labels(Some(&self.lang));
         for (k, v) in &self.custom_labels {
@@ -581,7 +586,7 @@ impl CronistaApp {
 
                         // Modern internal Close / Maximize / Minimize buttons
                         if window_control_button(ui, Icon::WinClose, p, true).clicked() {
-                            if self.close_to_tray
+                            if self.hides_to_tray_on_close()
                                 && self.dictation_enabled
                                 && self.phase == Phase::Idle
                                 && self.importing.is_none()
@@ -2960,18 +2965,21 @@ impl CronistaApp {
                             }
                         });
 
-                    ui.add_space(12.0);
-                    if toggle_pill(
-                        ui,
-                        &mut self.close_to_tray,
-                        s.dictation_close_to_tray,
-                        true,
-                        false,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        changed = true;
+                    // There is no tray icon on Linux to bring a hidden window back.
+                    if cfg!(windows) {
+                        ui.add_space(12.0);
+                        if toggle_pill(
+                            ui,
+                            &mut self.close_to_tray,
+                            s.dictation_close_to_tray,
+                            true,
+                            false,
+                            p,
+                        )
+                        .clicked()
+                        {
+                            changed = true;
+                        }
                     }
 
                     ui.add_space(8.0);
@@ -3046,6 +3054,14 @@ impl CronistaApp {
 
                     ui.add_space(10.0);
                     ui.label(RichText::new(s.dictation_tip).size(11.5).color(p.text3));
+                    if cfg!(target_os = "linux") {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(s.dictation_linux_tip)
+                                .size(11.5)
+                                .color(p.text3),
+                        );
+                    }
                 });
             if changed {
                 self.ctrl.save_dictation_settings(
@@ -3263,7 +3279,7 @@ impl eframe::App for CronistaApp {
         }
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
-            if self.close_to_tray
+            if self.hides_to_tray_on_close()
                 && self.dictation_enabled
                 && self.phase == Phase::Idle
                 && self.importing.is_none()
