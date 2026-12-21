@@ -1,0 +1,65 @@
+# Maintainer: Bernard Maximiliano <https://github.com/Style12341>
+#
+# Source of truth for the AUR package `cronista`. To publish a new version:
+#   1. bump pkgver, reset pkgrel=1
+#   2. updpkgsums && makepkg -si   (build and install locally first)
+#   3. makepkg --printsrcinfo > .SRCINFO
+#   4. copy PKGBUILD and .SRCINFO into the AUR git repo, commit, push
+#
+# Speech models and the ONNX Runtime are downloaded by the app on first run
+# into ~/.local/share/cronista; this package installs neither.
+
+pkgname=cronista
+pkgver=1.4.0
+pkgrel=1
+pkgdesc='Offline transcription, subtitles and system-wide voice dictation'
+arch=('x86_64')
+url='https://github.com/ignaciochiappero/cronista'
+license=('MIT' 'Apache-2.0')
+depends=('alsa-lib' 'ffmpeg' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
+makedepends=('cargo')
+optdepends=(
+  'onnxruntime-cpu: use the system ONNX Runtime instead of downloading one'
+  'wtype: type dictated text on wlroots and GNOME Wayland'
+  'ydotool: type dictated text on any Wayland compositor (needs ydotoold)'
+  'dotool: type dictated text on any Wayland compositor'
+  'xdotool: type dictated text on X11'
+  'libnotify: dictation status notifications'
+)
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Keep the build directory out of the binary (panic locations embed source paths).
+  RUSTFLAGS+=" --remap-path-prefix=$srcdir=/" cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # The download tests run against a local http:// server, which only builds with
+  # debug assertions accept (release builds require HTTPS). makepkg's RUSTFLAGS often
+  # set -C opt-level, and rustc then turns debug assertions off, so force them on.
+  RUSTFLAGS+=" -C debug-assertions=on" cargo test --frozen
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/cronista -t "$pkgdir/usr/bin"
+  install -Dm644 packaging/linux/cronista.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 assets/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/cronista.svg"
+  install -Dm644 assets/cronista-256.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/cronista.png"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 LICENSES/Apache-2.0.txt NOTICE -t "$pkgdir/usr/share/licenses/$pkgname"
+}
