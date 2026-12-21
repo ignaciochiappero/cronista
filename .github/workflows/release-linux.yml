@@ -55,3 +55,49 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber
+
+  pacman-repo:
+    name: Build and publish pacman repository
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      # The pacman repository lives on this rolling release; users point pacman.conf at
+      # https://github.com/<owner>/<repo>/releases/download/pacman
+      REPO_RELEASE: pacman
+    steps:
+      # The packaging script and PKGBUILD come from the default branch (older tags predate
+      # them); the PKGBUILD itself downloads and builds the source of $TAG.
+      - name: Checkout packaging files
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed rust alsa-lib ffmpeg hicolor-icon-theme pacman-contrib github-cli
+
+      - name: Build package and repository database
+        run: |
+          useradd -m builder
+          chown -R builder .
+          sudo -u builder packaging/aur/build-pacman-repo.sh "$TAG" dist
+
+      - name: Publish to the pacman release
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          if ! gh release view "$REPO_RELEASE" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$REPO_RELEASE" --repo "$repo" --latest=false \
+              --title "Cronista pacman repository" \
+              --notes "pacman repository for Arch Linux. Add this to /etc/pacman.conf, then run pacman -Syu cronista:
+
+          [cronista]
+          SigLevel = Optional TrustAll
+          Server = https://github.com/$repo/releases/download/$REPO_RELEASE"
+          fi
+          gh release upload "$REPO_RELEASE" --repo "$repo" --clobber dist/*
+          # Drop packages the new database no longer lists.
+          new_pkg="$(basename dist/*.pkg.tar.zst)"
+          gh release view "$REPO_RELEASE" --repo "$repo" --json assets --jq '.assets[].name' \
+            | grep '\.pkg\.tar\.zst$' | grep -vxF "$new_pkg" \
+            | xargs -r -n1 gh release delete-asset "$REPO_RELEASE" --repo "$repo" --yes
