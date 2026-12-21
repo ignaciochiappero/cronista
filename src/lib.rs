@@ -3,6 +3,8 @@ pub mod downloads;
 pub mod engine;
 pub mod export;
 pub mod importer;
+#[cfg(target_os = "linux")]
+pub mod ipc;
 pub mod language;
 pub mod library;
 pub mod paths;

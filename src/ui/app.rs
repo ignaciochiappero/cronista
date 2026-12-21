@@ -122,6 +122,10 @@ pub struct CronistaApp {
     dictation_save_session: bool,
     dictation_active: bool,
     dictation_hotkey_ok: bool,
+    /// No global shortcut can be registered at all (pure Wayland), as opposed to a conflict.
+    dictation_hotkey_unavailable: bool,
+    /// Files cannot be dropped on the window (native Wayland, see `drop_unsupported`).
+    drop_unsupported: bool,
     last_dictation: Option<String>,
     guide_open: bool,
     guide_chapter: usize,
@@ -221,6 +225,10 @@ impl CronistaApp {
             dictation_save_session: settings.dictation_save_session,
             dictation_active: false,
             dictation_hotkey_ok: true,
+            dictation_hotkey_unavailable: false,
+            drop_unsupported: drop_unsupported(cfg!(target_os = "linux"), |name| {
+                std::env::var(name).ok()
+            }),
             last_dictation: None,
             guide_open: !settings.dictation_intro_seen || !settings.tour_seen,
             guide_chapter: 0,
@@ -238,6 +246,11 @@ impl CronistaApp {
     }
 
     fn enter_floating_dictation(&mut self, ctx: &egui::Context) {
+        // Only Windows has the floating HUD and tray icon that bring the window back; on other
+        // systems hiding the main window would leave the user with no way to reopen it.
+        if !cfg!(windows) {
+            return;
+        }
         if !self.dictation_enabled {
             self.dictation_enabled = true;
             self.ctrl.save_dictation_settings(
@@ -261,6 +274,11 @@ impl CronistaApp {
             is_error,
             until: Instant::now() + Duration::from_millis(if is_error { 4500 } else { 2600 }),
         });
+    }
+
+    /// Closing hides the window only where a tray icon can bring it back (Windows).
+    fn hides_to_tray_on_close(&self) -> bool {
+        cfg!(windows) && self.close_to_tray
     }
 
     fn current_labels(&self) -> HashMap<String, String> {
@@ -455,6 +473,11 @@ impl CronistaApp {
                 }
                 UiEvent::DictationHotkeyStatus { ok, .. } => {
                     self.dictation_hotkey_ok = ok;
+                    self.dictation_hotkey_unavailable = false;
+                }
+                UiEvent::DictationHotkeyUnavailable => {
+                    self.dictation_hotkey_ok = false;
+                    self.dictation_hotkey_unavailable = true;
                 }
                 UiEvent::DictationActive(active) => {
                     self.dictation_active = active;
@@ -581,7 +604,7 @@ impl CronistaApp {
 
                         // Modern internal Close / Maximize / Minimize buttons
                         if window_control_button(ui, Icon::WinClose, p, true).clicked() {
-                            if self.close_to_tray
+                            if self.hides_to_tray_on_close()
                                 && self.dictation_enabled
                                 && self.phase == Phase::Idle
                                 && self.importing.is_none()
@@ -1107,7 +1130,12 @@ impl CronistaApp {
 
                 ui.add_space(10.0);
                 let busy = self.phase != Phase::Idle;
-                if dashed_import_tile(ui, s.import_title, s.import_hint, !busy, p).clicked() {
+                let import_hint = if self.drop_unsupported {
+                    s.import_hint_click
+                } else {
+                    s.import_hint
+                };
+                if dashed_import_tile(ui, s.import_title, import_hint, !busy, p).clicked() {
                     if let Some(files) = rfd::FileDialog::new()
                         .add_filter("Audio & Video", MEDIA_EXTENSIONS)
                         .pick_files()
@@ -1557,6 +1585,11 @@ impl CronistaApp {
                         // the record button shows, so it is also left out when it does not fit
                         // beside the mode switcher.
                         let Some((badge_dot, badge_bg, badge_fg, badge_txt)) = badge else {
+                            // The floating HUD only exists on Windows; elsewhere entering floating
+                            // mode would just hide the window with no way back.
+                            if !cfg!(windows) {
+                                return;
+                            }
                             // Prominent hero launch pill for standalone Floating Dictation mode
                             let label_font = semibold(12.5);
                             let hk_font = FontId::proportional(11.0);
@@ -2885,7 +2918,11 @@ impl CronistaApp {
                     if self.dictation_enabled && !self.dictation_hotkey_ok {
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new(s.dictation_hotkey_conflict)
+                            RichText::new(if self.dictation_hotkey_unavailable {
+                                s.dictation_hotkey_unavailable
+                            } else {
+                                s.dictation_hotkey_conflict
+                            })
                                 .size(12.0)
                                 .color(p.warn),
                         );
@@ -2960,18 +2997,21 @@ impl CronistaApp {
                             }
                         });
 
-                    ui.add_space(12.0);
-                    if toggle_pill(
-                        ui,
-                        &mut self.close_to_tray,
-                        s.dictation_close_to_tray,
-                        true,
-                        false,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        changed = true;
+                    // There is no tray icon on Linux to bring a hidden window back.
+                    if cfg!(windows) {
+                        ui.add_space(12.0);
+                        if toggle_pill(
+                            ui,
+                            &mut self.close_to_tray,
+                            s.dictation_close_to_tray,
+                            true,
+                            false,
+                            p,
+                        )
+                        .clicked()
+                        {
+                            changed = true;
+                        }
                     }
 
                     ui.add_space(8.0);
@@ -3028,9 +3068,10 @@ impl CronistaApp {
 
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if solid_button(ui, s.dictation_floating_cta, p.accent, Color32::WHITE)
-                            .on_hover_text(s.dictation_floating_tip)
-                            .clicked()
+                        if cfg!(windows)
+                            && solid_button(ui, s.dictation_floating_cta, p.accent, Color32::WHITE)
+                                .on_hover_text(s.dictation_floating_tip)
+                                .clicked()
                         {
                             self.enter_floating_dictation(ctx);
                         }
@@ -3046,6 +3087,14 @@ impl CronistaApp {
 
                     ui.add_space(10.0);
                     ui.label(RichText::new(s.dictation_tip).size(11.5).color(p.text3));
+                    if cfg!(target_os = "linux") {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(s.dictation_linux_tip)
+                                .size(11.5)
+                                .color(p.text3),
+                        );
+                    }
                 });
             if changed {
                 self.ctrl.save_dictation_settings(
@@ -3263,7 +3312,7 @@ impl eframe::App for CronistaApp {
         }
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
-            if self.close_to_tray
+            if self.hides_to_tray_on_close()
                 && self.dictation_enabled
                 && self.phase == Phase::Idle
                 && self.importing.is_none()
@@ -3559,5 +3608,36 @@ fn short_date(iso: &str) -> String {
         format!("{} {}", &iso[5..10], &iso[11..16])
     } else {
         iso.to_string()
+    }
+}
+
+/// Whether files cannot be dropped on the window. eframe 0.38 uses winit 0.30, whose native
+/// Wayland backend does not deliver dropped files (`DroppedFile`); winit picks that backend
+/// on Linux whenever `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is set and not empty.
+fn drop_unsupported(linux: bool, var: impl Fn(&str) -> Option<String>) -> bool {
+    let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
+    linux && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drop_unsupported;
+
+    fn vars(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn drop_is_unsupported_only_on_linux_wayland() {
+        assert!(drop_unsupported(true, vars(&[("WAYLAND_DISPLAY", "wayland-0")])));
+        assert!(drop_unsupported(true, vars(&[("WAYLAND_SOCKET", "3")])));
+        assert!(!drop_unsupported(true, vars(&[("DISPLAY", ":0")])));
+        assert!(!drop_unsupported(true, vars(&[("WAYLAND_DISPLAY", "")])));
+        assert!(!drop_unsupported(false, vars(&[("WAYLAND_DISPLAY", "wayland-0")])));
     }
 }

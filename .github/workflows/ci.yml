@@ -41,6 +41,37 @@ jobs:
       - name: Verify release build compiles cleanly
         run: cargo build --release
 
+  test-and-lint-linux:
+    name: Build, Test & Clippy (Linux x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Only ALSA is linked at build time (cpal -> alsa-sys, found through pkg-config).
+      # Wayland, X11 (winit, global-hotkey) and libxkbcommon are loaded at runtime with
+      # dlopen, enigo uses pure-Rust x11rb and rfd uses the XDG portal, so they need no
+      # development packages.
+      - name: Install system build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run test suite (including security regression tests)
+        run: cargo test --verbose
+
+      - name: Run Clippy lints
+        run: cargo clippy --all-targets
+
+      - name: Verify release build compiles cleanly
+        run: cargo build --release
+
   security-audit:
     name: RustSec Dependency Audit
     runs-on: ubuntu-latest

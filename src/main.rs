@@ -36,9 +36,24 @@ fn main() -> eframe::Result<()> {
         println!("cronista-rs idle RAM (headless): {ram:.2} MB");
         return Ok(());
     }
+    // Linux: forward a dictation toggle to the running instance (bind this command to a
+    // desktop custom shortcut on Wayland, where global key grabs are not available).
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| a == "--toggle-dictation") {
+        match cronista::ipc::send_command(cronista::ipc::IpcCommand::ToggleDictation) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                eprintln!("cronista: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Cronista")
+        // Wayland ignores runtime window icons; the compositor matches this
+        // app id to packaging/linux/cronista.desktop to find the icon.
+        .with_app_id("cronista")
         .with_decorations(false)
         .with_inner_size([1140.0, 748.0])
         .with_min_inner_size([640.0, 600.0])

@@ -1552,7 +1552,8 @@ pub fn show_visual_guide_modal(
                     *started_at = now;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if cur_ch == 0 {
+                    // The floating HUD only exists on Windows.
+                    if cur_ch == 0 && cfg!(windows) {
                         if solid_button(ui, s.dictation_intro_try_now, p.accent, Color32::WHITE)
                             .clicked()
                         {

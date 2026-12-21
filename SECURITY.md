@@ -80,6 +80,8 @@ Cronista makes **zero** network connections on startup, during recording, during
 | Windows Shell (`ShellExecuteW` / `SHOpenFolderAndSelectItems`) | **Play** validated media files, **Show in folder**, and **Open recordings folder** | Direct Win32 Shell API calls in-process with zero `cmd.exe` or CLI parsing; **Play** validates `is_allowed_media_path` first. | Whatever the user's chosen media player does |
 | Windows audio output (WASAPI, shared mode) | Playing the decoded preview audio in the **Choose parts first** editor | In-process render client on the default output device; reads only the temporary preview file. | None |
 | Windows Clipboard & File Dialog | **Copy text** and **Transcribe a file** | Native Win32 APIs in-process via `arboard` and `rfd` (no `clip.exe` subprocess). | None |
+| Linux dictation typing tools and `notify-send` | Typing the dictated text into the focused window; optional notifications (which never contain the dictated text) | Tools and their order are listed in [README.md](README.md#linux). Resolved from absolute `PATH` entries, run via `Command::new` with an argument array (`--` before the text, no shell) and killed after 5 s. | None |
+| Linux dictation trigger socket (`$XDG_RUNTIME_DIR/cronista.sock`) | `cronista --toggle-dictation` from a desktop shortcut | Unix socket created with mode `0600` in the per-user runtime directory (fallback: `~/.local/share/cronista/run/`, mode `0700`); it accepts only the literal `toggle-dictation` command. `SIGUSR2` from the same user also toggles dictation. | None |
 
 ## Verify a download
 
@@ -97,5 +99,7 @@ You can also audit and build the binary, Inno Setup installer, or Microsoft Stor
 - **Unencrypted local storage:** Recordings, exports, `library.db`, and `settings.json` are stored in plaintext under your user profile. Enable BitLocker or OS-level disk encryption for sensitive environments.
 - **Full-screen and full-system-audio capture:** In **Screen + Audio** mode, the entire primary monitor is captured (including pop-up notifications and overlapping windows). When **Computer sound** is enabled, all system playback is captured (including notification chimes). Use **Audio only** mode when video is not needed.
 - **External `ffmpeg.exe` on standalone GitHub installs:** Non-Store installs resolve `ffmpeg.exe` from `<exe_dir>` or absolute `PATH` entries; ensure `PATH` is trusted, or place a vetted LGPL `ffmpeg.exe` directly alongside `Cronista.exe` (as the MSIX package does).
+- **Linux dictation:** any process running as the same user can start or stop a dictation through the trigger socket or `SIGUSR2`, and the typing tools inject text into whatever window has focus. `ydotool`/`dotool` need access to `/dev/uinput`, which grants keyboard injection to the members of that group.
+- **Linux clipboard fallback:** when no typing tool works, the text sits on the clipboard for about 0.5 s (readable by any app of the same user, and by clipboard managers that keep a history) before the previous clipboard text is restored.
 - **No automatic updates (standalone GitHub install):** Updates require downloading and verifying a new release (Store MSIX installs update automatically via Windows).
 - **Platform support:** Only Windows 11 (x64) is regularly tested.

@@ -19,7 +19,7 @@ Cronista's own source code is licensed under the **MIT License** (see [LICENSE](
 ### ONNX Runtime
 
 - **License:** MIT License ([microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)).
-- **Usage:** Loaded dynamically (`onnxruntime.dll`) via the Rust `ort` crate for CPU speech inference. If not already present locally, Cronista can download `onnxruntime-1.32.0-cp312-cp312-win_amd64.whl` from Cronista's immutable `models-v1` mirror (with automatic failover to PyPI `files.pythonhosted.org`) with SHA-256 verification and extract `onnxruntime.dll` and `onnxruntime_providers_shared.dll` into `%LOCALAPPDATA%\Cronista\runtime\`.
+- **Usage:** Loaded dynamically (`onnxruntime.dll`) via the Rust `ort` crate for CPU speech inference. If not already present locally, Cronista can download `onnxruntime-1.32.0-cp312-cp312-win_amd64.whl` from Cronista's immutable `models-v1` mirror (with automatic failover to PyPI `files.pythonhosted.org`) with SHA-256 verification and extract `onnxruntime.dll` and `onnxruntime_providers_shared.dll` into `%LOCALAPPDATA%\Cronista\runtime\`. On Linux x86_64 it uses a system `libonnxruntime.so` when installed (`/usr/lib`, `/usr/lib64`, `/usr/local/lib`), or downloads `onnxruntime-1.32.0-cp312-cp312-manylinux_2_28_x86_64.whl` from PyPI with the same size and SHA-256 checks and extracts `libonnxruntime.so` and `libonnxruntime_providers_shared.so` into `~/.local/share/cronista/runtime/`.
 
 ### FFmpeg
 
@@ -55,6 +55,17 @@ Direct runtime dependencies from `Cargo.toml` (resolved versions in `Cargo.lock`
 | `uuid` | 1.29.3 | Apache-2.0 OR MIT |
 | `windows` | 0.58.0 | MIT OR Apache-2.0 |
 | `zip` | 9.9.0 | MIT |
+
+Linux-only dependencies (voice dictation):
+
+| Crate | Version | License |
+|---|---|---|
+| `cpal` | 0.18.2 | Apache-2.0 |
+| `enigo` | 0.6.1 | MIT |
+| `global-hotkey` | 0.11.0 | Apache-2.0 OR MIT |
+| `signal-hook` | 0.4.6 | MIT OR Apache-2.0 |
+
+The Linux dictation triggers and text injection (`src/engine/dictation_linux.rs`, `src/engine/linux_typing.rs`) follow the approach of [Handy](https://github.com/cjpais/Handy) (MIT License, Copyright (c) 2025 CJ Pais); see [README.md](README.md#linux).
 
 ## Test data
 

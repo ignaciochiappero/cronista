@@ -4,6 +4,8 @@ pub mod dictation;
 pub mod dictation_hud;
 pub mod ffmpeg_locator;
 pub mod final_pass;
+#[cfg(target_os = "linux")]
+pub mod linux_typing;
 pub mod local_agreement;
 pub mod preview;
 pub mod recorders;
