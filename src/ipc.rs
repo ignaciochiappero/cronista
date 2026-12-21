@@ -311,6 +311,12 @@ mod tests {
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         send_command_to(&path, IpcCommand::ToggleDictation).unwrap();
+        // The server acknowledges before it runs the handler (so a slow handler never
+        // delays the CLI), so the command can land a moment after `send` returns.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while seen.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(*seen.lock().unwrap(), vec![IpcCommand::ToggleDictation]);
         drop(server);
     }
