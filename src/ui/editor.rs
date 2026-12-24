@@ -41,7 +41,7 @@ const CUT_HIT_PX: f32 = 7.0;
 /// them.
 const MIN_HINT_W: f32 = 300.0;
 /// Corner radius of the timeline body (thumbnails and waveform).
-const BODY_RADIUS: u8 = 10;
+const BODY_RADIUS: u8 = 2;
 
 /// Rounds only the corners of `r` that lie on the matching corners of `body`, so shapes
 /// painted at the body's edge follow its rounding. `top` and `bottom` say which rows may round.
@@ -699,12 +699,12 @@ impl Editor {
                 Stroke::NONE,
             ));
             let cap_fill = if hovering_cap { p.accent } else { p.rec };
-            painter.rect_filled(cap, CornerRadius::same(6), cap_fill);
+            painter.rect_filled(cap, CornerRadius::same(2), cap_fill);
             paint_icon(
                 &painter,
                 Rect::from_center_size(cap.center(), vec2(12.0, 12.0)),
                 Icon::Scissors,
-                Color32::WHITE,
+                if hovering_cap { p.on_accent } else { Color32::WHITE },
             );
             if hovering_cap {
                 resp.clone().on_hover_text(s.playhead_cut_tip);

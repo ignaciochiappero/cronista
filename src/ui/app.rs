@@ -17,10 +17,12 @@ use crate::ui::icons::{paint_cronista_logo, paint_icon, Icon};
 use crate::ui::pointer_reentry;
 use crate::ui::theme::{apply_to_egui, palette_for, ThemePalette};
 use crate::ui::widgets::{
-    action_button, action_button_styled, control_row, dashed_import_tile, dot_matrix_loader,
-    ghost_button, icon_button, keep_together, paint_dashed_rect, paint_scroll_fade, paint_studio_backdrop,
-    pill_rows, record_button, solid_button, speaker_pill, studio_waveform, toggle_pill,
-    window_control_button, CONTROL_H,
+    action_button, action_button_styled, chamfer_frame_shape, control_row, dashed_import_tile,
+    dither_progress_bar, dither_stencil_clock, dot_matrix_loader, ghost_button, icon_button,
+    keep_together, paint_barcode_tag, paint_chamfer_frame, paint_corner_brackets,
+    paint_dither_spotlight, paint_dither_swatch, paint_hazard_stripes, paint_reticle,
+    paint_scroll_fade, paint_studio_backdrop, pill_rows, record_button, solid_button,
+    speaker_pill, studio_waveform, toggle_pill, window_control_button, CONTROL_H,
 };
 use egui::{
     pos2, vec2, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
@@ -144,6 +146,13 @@ pub struct CronistaApp {
 
 impl CronistaApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
+        Self::new_with_theme(cc, None)
+    }
+
+    pub fn new_with_theme(
+        cc: &eframe::CreationContext<'_>,
+        theme_override: Option<String>,
+    ) -> Result<Self, String> {
         load_windows_fonts(&cc.egui_ctx);
 
         let (tx, rx) = mpsc::channel();
@@ -161,7 +170,10 @@ impl CronistaApp {
             .map(|t| t == egui::Theme::Dark)
             .unwrap_or(true);
 
-        let palette = palette_for(&settings.theme, system_dark);
+        let active_theme = theme_override
+            .filter(|t| THEMES.contains(&t.as_str()))
+            .unwrap_or(settings.theme);
+        let palette = palette_for(&active_theme, system_dark);
         apply_to_egui(&cc.egui_ctx, &palette);
 
         let items = ctrl.recordings("");
@@ -179,7 +191,7 @@ impl CronistaApp {
             ctrl,
             rx,
             lang,
-            theme_id: settings.theme,
+            theme_id: active_theme,
             system_dark,
             phase: Phase::Idle,
             model_status,
@@ -531,47 +543,55 @@ impl CronistaApp {
                 }
 
                 ui.horizontal_centered(|ui| {
-                    // Brand mark + title
+                    // Brand mark + industrial title lockup
                     let (logo_r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
                     paint_cronista_logo(ui.painter(), logo_r.center(), 10.5, p);
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Cronista").font(semibold(15.0)).color(p.text));
-                    ui.add_space(8.0);
+                    ui.label(RichText::new("CRONISTA").font(semibold(14.0)).color(p.text));
+                    if !is_compact(ctx) {
+                        ui.label(RichText::new("// OFF-GRID").font(semibold(10.0)).color(p.text3));
+                    }
+                    ui.add_space(6.0);
 
-                    // Exact-centered Status pill (26px height, aligned with logo & right controls)
+                    // Crisp architectural Status telemetry badge
                     let (dot_color, pill_bg, pill_fg, pill_text) = self.status_pill(p);
                     {
-                        let font = FontId::proportional(12.0);
+                        let font = semibold(11.0);
+                        let label_up = pill_text.to_uppercase();
                         let galley = ui
                             .painter()
-                            .layout_no_wrap(pill_text.clone(), font.clone(), pill_fg);
-                        let sz = vec2(10.0 + 7.0 + 7.0 + galley.size().x + 11.0, 26.0);
+                            .layout_no_wrap(label_up.clone(), font.clone(), pill_fg);
+                        let sz = vec2(9.0 + 6.0 + 7.0 + galley.size().x + 10.0, 24.0);
                         let (pr, _) = ui.allocate_exact_size(sz, Sense::hover());
                         ui.painter().rect(
                             pr,
-                            CornerRadius::same(13),
+                            CornerRadius::same(2),
                             pill_bg,
-                            Stroke::new(1.0_f32, p.border),
+                            Stroke::new(1.0_f32, p.border_strong),
                             egui::StrokeKind::Inside,
                         );
-                        ui.painter().circle_filled(pos2(pr.left() + 13.5, pr.center().y), 3.4, dot_color);
+                        ui.painter().rect_filled(
+                            Rect::from_center_size(pos2(pr.left() + 12.0, pr.center().y), Vec2::splat(5.5)),
+                            CornerRadius::ZERO,
+                            dot_color,
+                        );
                         ui.painter().text(
-                            pos2(pr.left() + 23.0, pr.center().y),
+                            pos2(pr.left() + 21.0, pr.center().y),
                             egui::Align2::LEFT_CENTER,
-                            &pill_text,
+                            &label_up,
                             font,
                             pill_fg,
                         );
                     }
 
-                    // Exact-centered RAM pill (click to sleep model when loaded)
+                    // Crisp architectural RAM telemetry badge (click to sleep model when loaded)
                     if self.ram_mb > 0.0 {
                         let loaded = self.ctrl.is_model_loaded();
                         let ram_text = format!("{:.0} MB", self.ram_mb);
-                        let font = FontId::proportional(11.5);
+                        let font = semibold(10.5);
                         let col = if loaded { p.warn } else { p.text3 };
                         let galley = ui.painter().layout_no_wrap(ram_text.clone(), font.clone(), col);
-                        let sz = vec2(galley.size().x + 20.0, 26.0);
+                        let sz = vec2(galley.size().x + 16.0, 24.0);
                         let (rr, resp) = ui.allocate_exact_size(sz, Sense::click());
                         let resp = if loaded {
                             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -581,8 +601,8 @@ impl CronistaApp {
                         .on_hover_text(if loaded { s.sleep_tip } else { s.sleeping });
                         ui.painter().rect(
                             rr,
-                            CornerRadius::same(13),
-                            if resp.hovered() && loaded { p.surface2 } else { Color32::TRANSPARENT },
+                            CornerRadius::same(2),
+                            if resp.hovered() && loaded { p.surface2 } else { p.bg },
                             Stroke::new(1.0_f32, p.border),
                             egui::StrokeKind::Inside,
                         );
@@ -713,7 +733,7 @@ impl CronistaApp {
                             };
                             ui.painter().rect(
                                 dr,
-                                CornerRadius::same(8),
+                                CornerRadius::same(p.control_radius()),
                                 fill,
                                 Stroke::new(1.0_f32, stroke_col),
                                 egui::StrokeKind::Inside,
@@ -733,9 +753,9 @@ impl CronistaApp {
                                 } else {
                                     p.text3
                                 };
-                                ui.painter().circle_filled(
-                                    pos2(dr.left() + 12.5, dr.center().y),
-                                    3.2,
+                                ui.painter().rect_filled(
+                                    Rect::from_center_size(pos2(dr.left() + 12.5, dr.center().y), Vec2::splat(5.5)),
+                                    CornerRadius::ZERO,
                                     dot_col,
                                 );
                                 paint_icon(
@@ -769,7 +789,7 @@ impl CronistaApp {
                         let seg_resp = seg_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         ui.painter().rect(
                             seg_r,
-                            CornerRadius::same(8),
+                            CornerRadius::same(p.control_radius()),
                             p.surface2,
                             Stroke::new(1.0_f32, p.border),
                             egui::StrokeKind::Inside,
@@ -780,7 +800,7 @@ impl CronistaApp {
                         for (code, r) in [("en", en_r), ("es", es_r)] {
                             let active = self.lang == code;
                             if active {
-                                ui.painter().rect_filled(r, CornerRadius::same(6), p.surface3);
+                                ui.painter().rect_filled(r, CornerRadius::same(2), p.surface3);
                             }
                             ui.painter().text(
                                 r.center(),
@@ -869,11 +889,11 @@ impl CronistaApp {
                     Stroke::new(1.0_f32, p.border),
                 );
 
-                // Recessed search bar with vector magnifying glass
+                // Recessed architectural search bar
                 Frame::new()
                     .fill(p.bg)
-                    .stroke(Stroke::new(1.0_f32, p.border))
-                    .corner_radius(CornerRadius::same(10))
+                    .stroke(Stroke::new(1.0_f32, p.border_strong))
+                    .corner_radius(CornerRadius::same(p.control_radius()))
                     .inner_margin(Margin::symmetric(10, 7))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -894,11 +914,13 @@ impl CronistaApp {
 
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(4.0);
+                    ui.add_space(2.0);
+                    let (hz_r, _) = ui.allocate_exact_size(vec2(18.0, 9.0), Sense::hover());
+                    paint_hazard_stripes(ui.painter(), hz_r, p.accent, 5.0, 1.8);
                     ui.label(
-                        RichText::new(s.history.to_uppercase())
+                        RichText::new(format!("// {}", s.history.to_uppercase()))
                             .font(semibold(10.5))
-                            .color(p.text3),
+                            .color(p.text2),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(4.0);
@@ -937,7 +959,7 @@ impl CronistaApp {
                             Frame::new()
                                 .fill(p.surface2)
                                 .stroke(Stroke::new(1.0_f32, p.accent.gamma_multiply(0.45)))
-                                .corner_radius(CornerRadius::same(11))
+                                .corner_radius(CornerRadius::same(p.panel_radius()))
                                 .inner_margin(Margin::symmetric(12, 10))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
@@ -952,10 +974,14 @@ impl CronistaApp {
                                             .color(p.accent_text),
                                     );
                                     ui.add_space(5.0);
-                                    ui.add(
-                                        egui::ProgressBar::new(imp.progress as f32)
-                                            .desired_height(3.0),
-                                    );
+                                    if p.is_dither {
+                                        dither_progress_bar(ui, imp.progress as f32, 10.0, p);
+                                    } else {
+                                        ui.add(
+                                            egui::ProgressBar::new(imp.progress as f32)
+                                                .desired_height(3.0),
+                                        );
+                                    }
                                 });
                             ui.add_space(6.0);
                         }
@@ -984,18 +1010,18 @@ impl CronistaApp {
                         }
 
                         let mut clicked_id = None;
-                        for item in &self.items {
+                        for (item_idx, item) in self.items.iter().enumerate() {
                             let selected = self.selected_id.as_deref() == Some(item.id.as_str());
                             let is_dictation = item.kind == "dictation";
                             let is_audio_only = item.kind == "audio_recording" || item.kind == "audio";
                             let resp = Frame::new()
-                                .fill(if selected { p.surface2 } else { p.bg.gamma_multiply(0.55) })
+                                .fill(if selected { p.surface2 } else { p.bg })
                                 .stroke(Stroke::new(
                                     1.0_f32,
-                                    if selected { p.border_strong } else { p.border },
+                                    if selected { p.accent } else { p.border },
                                 ))
-                                .corner_radius(CornerRadius::same(11))
-                                .inner_margin(Margin::symmetric(11, 10))
+                                .corner_radius(CornerRadius::same(2))
+                                .inner_margin(Margin { left: 13, right: 11, top: 10, bottom: 10 })
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
@@ -1013,7 +1039,13 @@ impl CronistaApp {
                                         } else {
                                             (p.accent_soft, p.accent_text, Icon::Monitor)
                                         };
-                                        ui.painter().rect_filled(badge_r, CornerRadius::same(8), b_bg);
+                                        ui.painter().rect(
+                                            badge_r,
+                                            CornerRadius::same(2),
+                                            b_bg,
+                                            Stroke::new(1.0_f32, b_fg.gamma_multiply(0.35)),
+                                            egui::StrokeKind::Inside,
+                                        );
                                         paint_icon(
                                             ui.painter(),
                                             Rect::from_center_size(badge_r.center(), Vec2::splat(14.0)),
@@ -1022,14 +1054,25 @@ impl CronistaApp {
                                         );
                                         ui.add_space(4.0);
                                         ui.vertical(|ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&item.title)
-                                                        .font(semibold(13.0))
-                                                        .color(p.text),
-                                                )
-                                                .truncate(),
-                                            );
+                                            ui.horizontal(|ui| {
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("{:02}", item_idx + 1))
+                                                            .font(semibold(10.0))
+                                                            .color(if selected { p.accent_text } else { p.text3 }),
+                                                    );
+                                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&item.title)
+                                                                    .font(semibold(13.0))
+                                                                    .color(p.text),
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                    });
+                                                });
+                                            });
                                             ui.add_space(2.0);
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 5.0;
@@ -1041,12 +1084,12 @@ impl CronistaApp {
                                                             p.ok.b(),
                                                             24,
                                                         ))
-                                                        .corner_radius(CornerRadius::same(4))
+                                                        .corner_radius(CornerRadius::same(2))
                                                         .inner_margin(Margin::symmetric(5, 1))
                                                         .show(ui, |ui| {
                                                             ui.label(
-                                                                RichText::new(s.kind_dictation)
-                                                                    .font(semibold(10.0))
+                                                                RichText::new(s.kind_dictation.to_uppercase())
+                                                                    .font(semibold(9.5))
                                                                     .color(p.ok),
                                                             );
                                                         });
@@ -1058,12 +1101,12 @@ impl CronistaApp {
                                                 } else {
                                                     Frame::new()
                                                         .fill(p.surface3)
-                                                        .corner_radius(CornerRadius::same(4))
+                                                        .corner_radius(CornerRadius::same(2))
                                                         .inner_margin(Margin::symmetric(5, 1))
                                                         .show(ui, |ui| {
                                                             ui.label(
                                                                 RichText::new(format_clock(item.duration_seconds))
-                                                                    .font(FontId::monospace(10.5))
+                                                                    .font(semibold(10.0))
                                                                     .color(p.text2),
                                                             );
                                                         });
@@ -1090,13 +1133,16 @@ impl CronistaApp {
                                 });
 
                             let r = resp.response.rect;
-                            if selected {
-                                let bar = Rect::from_min_max(
-                                    pos2(r.left() + 1.0, r.top() + 10.0),
-                                    pos2(r.left() + 3.6, r.bottom() - 10.0),
-                                );
-                                ui.painter().rect_filled(bar, CornerRadius::same(2), p.accent);
-                            }
+                            // Hardware index spine strip along left edge (bold accent when selected, muted steel at rest)
+                            let spine = Rect::from_min_max(
+                                pos2(r.left() + 1.0, r.top() + 1.0),
+                                pos2(r.left() + if selected { 4.5 } else { 3.0 }, r.bottom() - 1.0),
+                            );
+                            ui.painter().rect_filled(
+                                spine,
+                                CornerRadius::ZERO,
+                                if selected { p.accent } else { p.border_strong },
+                            );
 
                             let click = resp
                                 .response
@@ -1105,7 +1151,7 @@ impl CronistaApp {
                             if click.hovered() && !selected {
                                 ui.painter().rect_stroke(
                                     r,
-                                    CornerRadius::same(11),
+                                    CornerRadius::same(if p.is_dither { 3 } else { 11 }),
                                     Stroke::new(1.0_f32, p.border_strong),
                                     egui::StrokeKind::Inside,
                                 );
@@ -1392,9 +1438,13 @@ impl CronistaApp {
                                                 );
                                             });
                                             ui.add_space(8.0);
-                                            ui.add(
-                                                egui::ProgressBar::new(pct).desired_height(4.0),
-                                            );
+                                            if p.is_dither {
+                                                dither_progress_bar(ui, pct, 12.0, p);
+                                            } else {
+                                                ui.add(
+                                                    egui::ProgressBar::new(pct).desired_height(4.0),
+                                                );
+                                            }
                                         });
                                     ui.add_space(14.0);
                                 }
@@ -1446,28 +1496,57 @@ impl CronistaApp {
         let active = matches!(self.phase, Phase::Listening | Phase::Recording);
 
         let deck_stroke = if active {
-            Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(p.rec.r(), p.rec.g(), p.rec.b(), 95),
-            )
+            Stroke::new(1.2_f32, p.rec)
         } else {
-            Stroke::new(1.0_f32, p.border)
+            Stroke::new(1.0_f32, p.border_strong)
         };
 
+        // Reserve painter slot behind the deck for true 45-degree chamfered plate + industrial telemetry trim
+        let deck_bg_idx = ui.painter().add(egui::Shape::Noop);
         let deck = Frame::new()
-            .fill(p.surface)
-            .stroke(deck_stroke)
-            .corner_radius(CornerRadius::same(18))
-            .inner_margin(Margin::symmetric(20, 14))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .inner_margin(Margin::symmetric(20, 16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+
+                // ── Top Telemetry Rule Strip (45-deg hazard stripes + module ID + mode switcher)
+                ui.horizontal(|ui| {
+                    let (hz_r, _) = ui.allocate_exact_size(vec2(34.0, 8.0), Sense::hover());
+                    paint_hazard_stripes(
+                        ui.painter(),
+                        hz_r,
+                        if active { p.rec } else { p.accent },
+                        5.5,
+                        2.0,
+                    );
+                    ui.label(
+                        RichText::new(if active {
+                            "REC-DECK // SIGNAL LIVE"
+                        } else {
+                            "REC-DECK // LOCAL CAPTURE"
+                        })
+                        .font(semibold(9.5))
+                        .color(if active { p.rec_text } else { p.text3 }),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (ret_r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                        paint_reticle(
+                            ui.painter(),
+                            ret_r.center(),
+                            3.2,
+                            if active { p.rec } else { p.border_strong },
+                        );
+                    });
+                });
+                ui.add_space(6.0);
 
                 // ── Top Studio Deck Header: Icon Mode Switcher (left) + Live Telemetry Pill (right)
                 ui.horizontal(|ui| {
                     Frame::new()
                         .fill(p.bg)
                         .stroke(Stroke::new(1.0_f32, p.border))
-                        .corner_radius(CornerRadius::same(10))
+                        .corner_radius(CornerRadius::same(2))
                         .inner_margin(Margin::same(3))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1508,7 +1587,7 @@ impl CronistaApp {
                                     };
                                     ui.painter().rect(
                                         rect,
-                                        CornerRadius::same(7),
+                                        CornerRadius::same(if p.is_dither { 2 } else { 7 }),
                                         fill,
                                         stroke,
                                         egui::StrokeKind::Inside,
@@ -1645,7 +1724,7 @@ impl CronistaApp {
                                 };
                                 ui.painter().rect(
                                     fr,
-                                    CornerRadius::same(10),
+                                    CornerRadius::same(if p.is_dither { 3 } else { 10 }),
                                     bg,
                                     Stroke::new(1.0_f32, border),
                                     egui::StrokeKind::Inside,
@@ -1674,7 +1753,7 @@ impl CronistaApp {
                                     );
                                     ui.painter().rect(
                                         hk_r,
-                                        CornerRadius::same(6),
+                                        CornerRadius::same(if p.is_dither { 2 } else { 6 }),
                                         p.bg,
                                         Stroke::new(1.0_f32, p.border),
                                         egui::StrokeKind::Inside,
@@ -1710,7 +1789,7 @@ impl CronistaApp {
                         Frame::new()
                             .fill(badge_bg)
                             .stroke(Stroke::new(1.0_f32, p.border))
-                            .corner_radius(CornerRadius::same(99))
+                            .corner_radius(CornerRadius::same(p.pill_radius()))
                             .inner_margin(Margin::symmetric(10, 4))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -1816,22 +1895,33 @@ impl CronistaApp {
                                 },
                             };
                             // Center the timecode + hint block on the 94 px record button.
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = if p.is_dither { 6.0 } else { 2.0 };
                             let wrap_w = ui.available_width();
-                            let (timer_h, hint_h) = ui.ctx().fonts_mut(|f| {
-                                (
-                                    f.row_height(&semibold(48.0)),
+                            if p.is_dither {
+                                let clock_h = 46.0_f32;
+                                let hint_h = ui.ctx().fonts_mut(|f| {
                                     f.layout(hint.clone(), FontId::proportional(13.0), p.text2, wrap_w)
                                         .size()
-                                        .y,
-                                )
-                            });
-                            ui.add_space(((94.0 - timer_h - 2.0 - hint_h) * 0.5).max(0.0));
-                            ui.label(
-                                RichText::new(timer_str)
-                                    .font(semibold(48.0))
-                                    .color(p.text),
-                            );
+                                        .y
+                                });
+                                ui.add_space(((94.0 - clock_h - 6.0 - hint_h) * 0.5).max(0.0));
+                                dither_stencil_clock(ui, &timer_str, clock_h, active, time, p);
+                            } else {
+                                let (timer_h, hint_h) = ui.ctx().fonts_mut(|f| {
+                                    (
+                                        f.row_height(&semibold(48.0)),
+                                        f.layout(hint.clone(), FontId::proportional(13.0), p.text2, wrap_w)
+                                            .size()
+                                            .y,
+                                    )
+                                });
+                                ui.add_space(((94.0 - timer_h - 2.0 - hint_h) * 0.5).max(0.0));
+                                ui.label(
+                                    RichText::new(timer_str)
+                                        .font(semibold(48.0))
+                                        .color(p.text),
+                                );
+                            }
                             ui.add(
                                 egui::Label::new(RichText::new(hint).size(13.0).color(p.text2))
                                     .wrap(),
@@ -1867,7 +1957,7 @@ impl CronistaApp {
                 Frame::new()
                     .fill(p.bg)
                     .stroke(Stroke::new(1.0_f32, p.border))
-                    .corner_radius(CornerRadius::same(12))
+                    .corner_radius(CornerRadius::same(p.panel_radius()))
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -1996,7 +2086,7 @@ impl CronistaApp {
                                     } else {
                                         let name =
                                             labels.get(src).map(|x| x.as_str()).unwrap_or(src);
-                                        if speaker_pill(ui, name, fg, bg, !busy, true).clicked() {
+                                        if speaker_pill(ui, name, fg, bg, !busy, true, p.is_dither).clicked() {
                                             self.editing_chip = Some(src.to_string());
                                             self.chip_draft = name.to_string();
                                         }
@@ -2154,8 +2244,14 @@ impl CronistaApp {
                     });
             });
 
+        // Paint the true 45-degree chamfered architectural deck plate strictly behind its controls
+        let dr = deck.response.rect;
+        ui.painter().set(
+            deck_bg_idx,
+            chamfer_frame_shape(dr, 12.0, p.surface, deck_stroke),
+        );
         // Track hover smoothly across the entire Studio Deck for organic LED wake-up
-        self.deck_hovered = ui.rect_contains_pointer(deck.response.rect);
+        self.deck_hovered = ui.rect_contains_pointer(dr);
 
     }
 
@@ -2210,7 +2306,11 @@ impl CronistaApp {
                     });
                 });
                 ui.add_space(10.0);
-                ui.add(egui::ProgressBar::new(imp.progress as f32).desired_height(4.0));
+                if p.is_dither {
+                    dither_progress_bar(ui, imp.progress as f32, 12.0, p);
+                } else {
+                    ui.add(egui::ProgressBar::new(imp.progress as f32).desired_height(4.0));
+                }
                 if !self.import_lines.is_empty() {
                     ui.add_space(10.0);
                     for seg in &self.import_lines {
@@ -2233,8 +2333,8 @@ impl CronistaApp {
         let labels = self.current_labels();
         Frame::new()
             .fill(p.surface)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .corner_radius(CornerRadius::same(14))
+            .stroke(Stroke::new(1.0_f32, p.border_strong))
+            .corner_radius(CornerRadius::same(2))
             .inner_margin(Margin::symmetric(20, 16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -2305,13 +2405,29 @@ impl CronistaApp {
         };
         let s = strings(&self.lang);
 
-        Frame::new()
-            .fill(p.surface)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .corner_radius(CornerRadius::same(18))
+        let detail_bg_idx = ui.painter().add(egui::Shape::Noop);
+        let detail_resp = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
             .inner_margin(Margin::symmetric(24, 22))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+
+                // Top industrial telemetry header strip
+                ui.horizontal(|ui| {
+                    let (hz_r, _) = ui.allocate_exact_size(vec2(26.0, 7.0), Sense::hover());
+                    paint_hazard_stripes(ui.painter(), hz_r, p.accent, 5.0, 1.8);
+                    ui.label(
+                        RichText::new("ARCHIVE // TRANSCRIPT RECORD")
+                            .font(semibold(9.5))
+                            .color(p.text3),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (ret_r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                        paint_reticle(ui.painter(), ret_r.center(), 3.2, p.border_strong);
+                    });
+                });
+                ui.add_space(6.0);
 
                 // Title row: Delete and Rename are laid out first against the right edge, so a
                 // long title truncates instead of pushing them out of a narrow window.
@@ -2544,14 +2660,14 @@ impl CronistaApp {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             Frame::new()
                                 .fill(p.bg)
-                                .stroke(Stroke::new(1.0_f32, p.border))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::symmetric(7, 2))
+                                .stroke(Stroke::new(1.0_f32, p.border_strong))
+                                .corner_radius(CornerRadius::same(2))
+                                .inner_margin(Margin::symmetric(6, 2))
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(format_clock(seg.start))
-                                            .font(FontId::monospace(11.5))
-                                            .color(p.text3),
+                                            .font(semibold(10.5))
+                                            .color(p.text2),
                                     );
                                 });
                             if let (Some(map), Some(src)) = (names.as_ref(), seg.source.as_deref()) {
@@ -2603,6 +2719,15 @@ impl CronistaApp {
                     }
                 }
             });
+        ui.painter().set(
+            detail_bg_idx,
+            chamfer_frame_shape(
+                detail_resp.response.rect,
+                11.0,
+                p.surface,
+                Stroke::new(1.0_f32, p.border_strong),
+            ),
+        );
     }
 
     fn draw_empty_state(&mut self, ui: &mut egui::Ui, p: &ThemePalette) {
@@ -2619,40 +2744,60 @@ impl CronistaApp {
         let hovered = resp.hovered();
         let painter = ui.painter();
 
-        // Crisp elevated studio drop canvas with smooth rounded dashed border (subtle hover tint)
-        let fill = if hovered {
-            p.surface2
-        } else {
-            p.surface
-        };
-        painter.rect_filled(card_rect, CornerRadius::same(18), fill);
+        // Chamfered architectural off-grid drop plate with live 1-bit Bayer pointer spotlight
+        paint_chamfer_frame(
+            painter,
+            card_rect,
+            12.0,
+            p.surface,
+            Stroke::new(1.0_f32, if hovered { p.accent } else { p.border_strong }),
+        );
         if hovered {
-            painter.rect_filled(
-                card_rect,
-                CornerRadius::same(18),
-                Color32::from_rgba_unmultiplied(
+            if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
+                let spot_col = Color32::from_rgba_unmultiplied(
                     p.accent.r(),
                     p.accent.g(),
                     p.accent.b(),
-                    if p.is_dark { 10 } else { 7 },
-                ),
+                    if p.is_dark { 88 } else { 74 },
+                );
+                paint_dither_spotlight(painter, card_rect.shrink(6.0), pointer, spot_col, 4.0, 155.0, 0.92);
+            }
+        } else {
+            let rest_col = Color32::from_rgba_unmultiplied(
+                p.text3.r(),
+                p.text3.g(),
+                p.text3.b(),
+                if p.is_dark { 22 } else { 28 },
             );
+            paint_dither_spotlight(painter, card_rect.shrink(6.0), card_rect.center(), rest_col, 5.0, 130.0, 0.55);
         }
-        paint_dashed_rect(
+        paint_corner_brackets(
             painter,
-            card_rect,
-            18.0,
-            Stroke::new(
-                1.2_f32,
-                if hovered { p.accent } else { p.border_strong },
-            ),
-            7.0,
-            5.0,
+            card_rect.shrink(10.0),
+            10.0,
+            if hovered { p.accent } else { p.border_strong },
+        );
+        // Hardware telemetry micro-strip along top inside the drop plate (OFF-GRID barcode + hazard stripes)
+        let strip_y = card_rect.top() + 18.0;
+        let hz_rect = Rect::from_min_size(pos2(card_rect.left() + 26.0, strip_y), vec2(32.0, 7.0));
+        paint_hazard_stripes(painter, hz_rect, p.accent, 5.0, 1.8);
+        painter.text(
+            pos2(hz_rect.right() + 8.0, hz_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "OFF-GRID // LOCAL INGEST",
+            semibold(9.5),
+            p.text3,
+        );
+        let bc_rect = Rect::from_min_size(pos2(card_rect.right() - 78.0, strip_y - 1.0), vec2(48.0, 9.0));
+        paint_barcode_tag(
+            painter,
+            bc_rect,
+            Color32::from_rgba_unmultiplied(p.text3.r(), p.text3.g(), p.text3.b(), 150),
         );
 
         // Centered content inside the drop canvas with generous balanced top & bottom breathing room
         let content_h = 180.0_f32;
-        let top_pad = ((card_rect.height() - content_h) * 0.5).max(20.0);
+        let top_pad = ((card_rect.height() - content_h) * 0.5 + 8.0).max(36.0);
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(Rect::from_min_max(
@@ -2661,29 +2806,16 @@ impl CronistaApp {
                 ))
                 .layout(Layout::top_down(Align::Center)),
             |ui| {
-                // Floating glowing studio emblem
-                let (emb_r, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+                // Sharp framed architectural Cronista emblem
+                let (emb_r, _) = ui.allocate_exact_size(Vec2::splat(50.0), Sense::hover());
                 let c = emb_r.center();
-                ui.painter().circle_filled(
-                    c,
-                    26.0,
-                    Color32::from_rgba_unmultiplied(
-                        p.accent.r(),
-                        p.accent.g(),
-                        p.accent.b(),
-                        if hovered { 34 } else { 18 },
-                    ),
-                );
                 let tile = Rect::from_center_size(c, Vec2::splat(42.0));
-                ui.painter().rect(
+                paint_chamfer_frame(
+                    ui.painter(),
                     tile,
-                    CornerRadius::same(13),
-                    p.surface2,
-                    Stroke::new(
-                        1.0_f32,
-                        if hovered { p.accent } else { p.border_strong },
-                    ),
-                    egui::StrokeKind::Inside,
+                    6.0,
+                    p.bg,
+                    Stroke::new(1.0_f32, if hovered { p.accent } else { p.border_strong }),
                 );
                 paint_cronista_logo(ui.painter(), c, 12.5, p);
 
@@ -2705,9 +2837,9 @@ impl CronistaApp {
                 );
 
                 ui.add_space(13.0);
-                // Perfectly centered format pill row (measured from actual text widths)
+                // Perfectly centered architectural format stamp row
                 let fmts = ["MP4", "MP3", "WAV", "M4A", "MKV", "MOV", "OGG", "FLAC"];
-                let pill_font = FontId::monospace(10.5);
+                let pill_font = semibold(10.0);
                 let gap = 7.0_f32;
                 let pill_widths: Vec<f32> = fmts
                     .iter()
@@ -2732,9 +2864,9 @@ impl CronistaApp {
                         let r = Rect::from_min_size(pos2(x, row_rect.top()), vec2(*pw, 22.0));
                         ui.painter().rect(
                             r,
-                            CornerRadius::same(6),
-                            p.surface2,
-                            Stroke::new(1.0_f32, p.border),
+                            CornerRadius::same(if p.is_dither { 2 } else { 6 }),
+                            if p.is_dither { p.bg } else { p.surface2 },
+                            Stroke::new(1.0_f32, if p.is_dither { p.border_strong } else { p.border }),
                             egui::StrokeKind::Inside,
                         );
                         ui.painter().text(
@@ -2810,40 +2942,31 @@ impl CronistaApp {
                                 };
                                 painter.rect(
                                     rect,
-                                    CornerRadius::same(9),
+                                    CornerRadius::same(2),
                                     row_bg,
                                     row_stroke,
                                     egui::StrokeKind::Inside,
                                 );
 
-                                // Mini swatch card
+                                // Mini 3-band hardware + Bayer swatch card
                                 let sw = Rect::from_min_size(
                                     pos2(rect.left() + 6.0, rect.center().y - 12.0),
-                                    vec2(36.0, 24.0),
+                                    vec2(38.0, 24.0),
                                 );
                                 painter.rect(
                                     sw,
-                                    CornerRadius::same(6),
+                                    CornerRadius::same(2),
                                     preview.bg,
                                     Stroke::new(1.0_f32, p.border_strong),
                                     egui::StrokeKind::Inside,
                                 );
-                                painter.rect_filled(
-                                    Rect::from_min_size(pos2(sw.left() + 5.0, sw.top() + 5.0), vec2(17.0, 14.0)),
-                                    CornerRadius::same(3),
-                                    preview.surface,
-                                );
-                                painter.circle_filled(
-                                    pos2(sw.right() - 8.0, sw.center().y),
-                                    4.0,
-                                    preview.accent,
-                                );
+                                paint_dither_swatch(painter, sw.shrink(2.0), &preview);
 
                                 painter.text(
                                     pos2(sw.right() + 10.0, rect.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     theme_name(&self.lang, id),
-                                    FontId::proportional(13.0),
+                                    semibold(12.5),
                                     if selected || hovered { p.text } else { p.text2 },
                                 );
 
@@ -3258,9 +3381,9 @@ impl CronistaApp {
                             .fill(p.surface3)
                             .stroke(Stroke::new(
                                 1.0_f32,
-                                if toast.is_error { p.danger } else { p.border_strong },
+                                if toast.is_error { p.danger } else { p.accent },
                             ))
-                            .corner_radius(CornerRadius::same(99))
+                            .corner_radius(CornerRadius::same(2))
                             .inner_margin(Margin::symmetric(16, 9))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -3338,11 +3461,14 @@ impl eframe::App for CronistaApp {
             self.smoothed_audio_level = 0.0;
         }
 
+        let is_dither = palette_for(&self.theme_id, self.system_dark).is_dither;
+        let pointer_active = is_dither && ctx.input(|i| i.pointer.hover_pos().is_some());
         let is_animating_fast = matches!(
             self.phase,
             Phase::Recording | Phase::Listening | Phase::Finishing
         ) || self.importing.is_some()
             || self.deck_hovered
+            || pointer_active
             || matches!(
                 self.model_status,
                 ModelStatus::Loading | ModelStatus::Downloading { .. }
@@ -3578,6 +3704,23 @@ fn load_windows_fonts(ctx: &egui::Context) {
         fonts
             .families
             .insert(FontFamily::Name("semibold".into()), prop);
+    }
+
+    let bold_bytes = std::fs::read(fonts_dir.join("segoeuib.ttf"))
+        .or_else(|_| std::fs::read(fonts_dir.join("seguisb.ttf")));
+    if let Ok(bytes) = bold_bytes {
+        fonts
+            .font_data
+            .insert("segoe_bold".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        let mut chain = vec!["segoe_bold".to_owned()];
+        if let Some(prop) = fonts.families.get(&FontFamily::Proportional) {
+            chain.extend(prop.iter().cloned());
+        }
+        fonts
+            .families
+            .insert(FontFamily::Name("bold".into()), chain);
+    } else if let Some(sb) = fonts.families.get(&FontFamily::Name("semibold".into())).cloned() {
+        fonts.families.insert(FontFamily::Name("bold".into()), sb);
     }
 
     ctx.set_fonts(fonts);

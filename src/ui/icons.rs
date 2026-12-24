@@ -49,7 +49,7 @@ pub fn paint_cronista_logo(painter: &Painter, center: Pos2, radius: f32, p: &The
         let pt = pos2(center.x + radius * angle.cos(), center.y + radius * angle.sin());
         left_pts.push(pos2(pt.x.min(split_x), pt.y));
     }
-    painter.add(Shape::convex_polygon(left_pts, p.rec, Stroke::NONE));
+    painter.add(Shape::convex_polygon(left_pts, p.accent, Stroke::NONE));
 
     // Right 4 transcript bars trimmed to circular arc
     let bar_x0 = center.x + radius * 0.14;
@@ -60,7 +60,7 @@ pub fn paint_cronista_logo(painter: &Painter, center: Pos2, radius: f32, p: &The
         let max_dx = (radius * radius - (ny * radius).powi(2)).max(0.0).sqrt();
         let x1 = (center.x + max_dx).max(bar_x0 + 2.0);
         let rect = Rect::from_min_max(pos2(bar_x0, cy - bar_h * 0.5), pos2(x1, cy + bar_h * 0.5));
-        painter.rect_filled(rect, CornerRadius::same((bar_h * 0.35).max(1.0) as u8), p.text);
+        painter.rect_filled(rect, CornerRadius::ZERO, p.text);
     }
 }
 

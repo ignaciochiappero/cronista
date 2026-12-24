@@ -1553,13 +1553,13 @@ pub fn show_visual_guide_modal(
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     // The floating HUD only exists on Windows.
-                    if cur_ch == 0 && cfg!(windows) {
-                        if solid_button(ui, s.dictation_intro_try_now, p.accent, Color32::WHITE)
+                    if cur_ch == 0
+                        && cfg!(windows)
+                        && solid_button(ui, s.dictation_intro_try_now, p.accent, p.on_accent)
                             .clicked()
-                        {
-                            keep_open = false;
-                            action = IntroAction::TryFloating;
-                        }
+                    {
+                        keep_open = false;
+                        action = IntroAction::TryFloating;
                     }
                     if cur_ch + 1 < 5 {
                         if ghost_button(ui, None, s.next, p, false).clicked() {

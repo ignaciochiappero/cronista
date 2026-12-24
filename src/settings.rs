@@ -10,7 +10,15 @@ use std::fs;
 use std::path::Path;
 
 pub const THEMES: &[&str] = &[
-    "system", "dark", "light", "midnight", "ocean", "forest", "grape", "sunset", "paper",
+    "system",
+    "dark",
+    "light",
+    "mars_ops",
+    "dither_ink",
+    "riso_paper",
+    "acid_plate",
+    "concrete",
+    "midnight",
     "contrast",
 ];
 

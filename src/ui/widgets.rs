@@ -150,6 +150,495 @@ fn paint_radial_glow(painter: &Painter, center: Pos2, radius: f32, color: Color3
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// Standard 4x4 ordered Bayer threshold matrix (`0.0..1.0`) for crisp 1-bit halftone dithering.
+const BAYER4: [[f32; 4]; 4] = [
+    [0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0],
+    [12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0],
+    [3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0],
+    [15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0],
+];
+
+#[inline]
+fn bayer4(gx: usize, gy: usize) -> f32 {
+    BAYER4[gy & 3][gx & 3]
+}
+
+/// Paints a pointer-tracking 1-bit ordered Bayer radial spotlight clipped inside `rect`.
+/// Used on interactive dropzones and import tiles in Ditherpunk / Tactile Print themes.
+pub fn paint_dither_spotlight(
+    painter: &Painter,
+    rect: Rect,
+    pointer: Pos2,
+    color: Color32,
+    cell: f32,
+    radius: f32,
+    strength: f32,
+) {
+    let min_x = (pointer.x - radius).max(rect.left() + 2.0);
+    let max_x = (pointer.x + radius).min(rect.right() - 2.0);
+    let min_y = (pointer.y - radius).max(rect.top() + 2.0);
+    let max_y = (pointer.y + radius).min(rect.bottom() - 2.0);
+    if min_x >= max_x || min_y >= max_y {
+        return;
+    }
+
+    let c0 = ((min_x - rect.left()) / cell).floor().max(0.0) as usize;
+    let c1 = ((max_x - rect.left()) / cell).ceil().max(0.0) as usize;
+    let r0 = ((min_y - rect.top()) / cell).floor().max(0.0) as usize;
+    let r1 = ((max_y - rect.top()) / cell).ceil().max(0.0) as usize;
+    let dot_sz = (cell - 1.0).max(1.5);
+
+    for gy in r0..=r1 {
+        let cy = rect.top() + gy as f32 * cell + cell * 0.5;
+        if cy < rect.top() + 2.0 || cy > rect.bottom() - 2.0 {
+            continue;
+        }
+        let dy = cy - pointer.y;
+        for gx in c0..=c1 {
+            let cx = rect.left() + gx as f32 * cell + cell * 0.5;
+            if cx < rect.left() + 2.0 || cx > rect.right() - 2.0 {
+                continue;
+            }
+            let dx = cx - pointer.x;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist >= radius {
+                continue;
+            }
+            let falloff = (1.0 - dist / radius).powf(1.45) * strength;
+            if falloff > bayer4(gx, gy) + 0.04 {
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(cx, cy), Vec2::splat(dot_sz)),
+                    CornerRadius::ZERO,
+                    color,
+                );
+            }
+        }
+    }
+}
+
+/// Paints a 1-bit Bayer ordered-dither progress bar whose leading edge dissolves into halftone dots.
+pub fn dither_progress_bar(ui: &mut Ui, progress: f32, height: f32, p: &ThemePalette) {
+    let pct = progress.clamp(0.0, 1.0);
+    let w = ui.available_width().max(24.0);
+    let h = height.max(8.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let painter = ui.painter();
+
+    painter.rect(
+        rect,
+        CornerRadius::same(2),
+        p.bg,
+        Stroke::new(1.0_f32, p.border_strong),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink(2.0);
+    if inner.width() <= 2.0 || inner.height() <= 2.0 {
+        return;
+    }
+
+    let cell = 3.0_f32;
+    let cols = (inner.width() / cell).floor().max(1.0) as usize;
+    let rows = (inner.height() / cell).floor().max(1.0) as usize;
+    let head_x = pct * cols as f32;
+    let dissolve_cols = 8.0_f32;
+    let track_dot = Color32::from_rgba_unmultiplied(
+        p.text3.r(),
+        p.text3.g(),
+        p.text3.b(),
+        if p.is_dark { 36 } else { 42 },
+    );
+
+    for gy in 0..rows {
+        let y = inner.top() + gy as f32 * cell;
+        for gx in 0..cols {
+            let x = inner.left() + gx as f32 * cell;
+            let px = Rect::from_min_size(pos2(x, y), Vec2::splat((cell - 0.8).max(1.5)));
+            let fx = gx as f32 + 0.5;
+            if fx <= head_x - dissolve_cols {
+                painter.rect_filled(px, CornerRadius::ZERO, p.accent);
+            } else if fx <= head_x + dissolve_cols * 0.5 {
+                let t = ((head_x + dissolve_cols * 0.5 - fx) / (dissolve_cols * 1.5)).clamp(0.0, 1.0);
+                if t > bayer4(gx, gy) {
+                    painter.rect_filled(px, CornerRadius::ZERO, p.accent);
+                } else if (gx + gy) % 2 == 0 {
+                    painter.rect_filled(px, CornerRadius::ZERO, track_dot);
+                }
+            } else if (gx + gy) % 2 == 0 {
+                painter.rect_filled(px, CornerRadius::ZERO, track_dot);
+            }
+        }
+    }
+}
+
+/// Builds a crisp 45-degree chamfered octagonal polygon `Shape` (usable with `painter.set(bg_idx, ...)`).
+pub fn chamfer_frame_shape(
+    rect: Rect,
+    chamfer: f32,
+    fill: Color32,
+    stroke: Stroke,
+) -> egui::Shape {
+    let c = chamfer
+        .min(rect.width() * 0.25)
+        .min(rect.height() * 0.25)
+        .max(0.0);
+    let r = rect.shrink(0.5);
+    let pts = vec![
+        pos2(r.left() + c, r.top()),
+        pos2(r.right() - c, r.top()),
+        pos2(r.right(), r.top() + c),
+        pos2(r.right(), r.bottom() - c),
+        pos2(r.right() - c, r.bottom()),
+        pos2(r.left() + c, r.bottom()),
+        pos2(r.left(), r.bottom() - c),
+        pos2(r.left(), r.top() + c),
+    ];
+    egui::Shape::convex_polygon(pts, fill, stroke)
+}
+
+/// Paints a crisp 45-degree chamfered octagonal architectural plate (inspired by Orion N5 / N°.023).
+pub fn paint_chamfer_frame(
+    painter: &Painter,
+    rect: Rect,
+    chamfer: f32,
+    fill: Color32,
+    stroke: Stroke,
+) {
+    painter.add(chamfer_frame_shape(rect, chamfer, fill, stroke));
+}
+
+/// Paints crisp 45-degree diagonal industrial hazard/telemetry stripes (`//////`) clipped inside `rect`.
+pub fn paint_hazard_stripes(
+    painter: &Painter,
+    rect: Rect,
+    color: Color32,
+    spacing: f32,
+    thickness: f32,
+) {
+    if rect.width() <= 2.0 || rect.height() <= 2.0 {
+        return;
+    }
+    let clipped = painter.with_clip_rect(rect);
+    let h = rect.height();
+    let step = spacing.max(4.0);
+    let stroke = Stroke::new(thickness.max(1.0), color);
+    let mut x = rect.left() - h;
+    while x < rect.right() + h {
+        clipped.line_segment(
+            [pos2(x, rect.bottom() + 2.0), pos2(x + h + 4.0, rect.top() - 2.0)],
+            stroke,
+        );
+        x += step;
+    }
+}
+
+/// Paints a precision alignment reticle (`⊕`) used on industrial hardware plates and mission telemetry.
+pub fn paint_reticle(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
+    let s = Stroke::new(1.0_f32, color);
+    painter.circle_stroke(center, radius, s);
+    let arm = radius * 1.7;
+    painter.line_segment([pos2(center.x - arm, center.y), pos2(center.x + arm, center.y)], s);
+    painter.line_segment([pos2(center.x, center.y - arm), pos2(center.x, center.y + arm)], s);
+}
+
+/// Paints crisp viewfinder corner brackets around `rect`.
+pub fn paint_corner_brackets(painter: &Painter, rect: Rect, len: f32, color: Color32) {
+    let s = Stroke::new(1.2_f32, color);
+    let l = len.min(rect.width() * 0.25).min(rect.height() * 0.25);
+    let r = rect.shrink(1.0);
+    // Top-left
+    painter.line_segment([pos2(r.left(), r.top() + l), pos2(r.left(), r.top())], s);
+    painter.line_segment([pos2(r.left(), r.top()), pos2(r.left() + l, r.top())], s);
+    // Top-right
+    painter.line_segment([pos2(r.right() - l, r.top()), pos2(r.right(), r.top())], s);
+    painter.line_segment([pos2(r.right(), r.top()), pos2(r.right(), r.top() + l)], s);
+    // Bottom-left
+    painter.line_segment([pos2(r.left(), r.bottom() - l), pos2(r.left(), r.bottom())], s);
+    painter.line_segment([pos2(r.left(), r.bottom()), pos2(r.left() + l, r.bottom())], s);
+    // Bottom-right
+    painter.line_segment([pos2(r.right() - l, r.bottom()), pos2(r.right(), r.bottom())], s);
+    painter.line_segment([pos2(r.right(), r.bottom()), pos2(r.right(), r.bottom() - l)], s);
+}
+
+/// Paints a compact deterministic hardware serial barcode (`|| | ||| | ||`) for off-grid hardware tags.
+pub fn paint_barcode_tag(painter: &Painter, rect: Rect, color: Color32) {
+    const PATTERN: &[u8] = &[2, 1, 1, 2, 1, 3, 1, 1, 2, 1, 1, 1, 3, 1, 2, 1, 2, 1, 1, 2];
+    let mut x = rect.left();
+    for (idx, &units) in PATTERN.iter().enumerate() {
+        let w = units as f32 * 1.45;
+        if x + w > rect.right() {
+            break;
+        }
+        if idx % 2 == 0 {
+            painter.rect_filled(
+                Rect::from_min_max(pos2(x, rect.top()), pos2(x + w, rect.bottom())),
+                CornerRadius::ZERO,
+                color,
+            );
+        }
+        x += w + 0.8;
+    }
+}
+
+/// Paints a mini 1-bit Bayer halftone + hardware accent preview inside a theme swatch card.
+pub fn paint_dither_swatch(painter: &Painter, rect: Rect, p: &ThemePalette) {
+    // Left vertical hardware accent strip (like OFF-GRID / K.S.A.R. tags)
+    let strip = Rect::from_min_max(rect.min, pos2(rect.left() + 6.0, rect.bottom()));
+    painter.rect_filled(strip, CornerRadius::ZERO, p.accent);
+
+    // Right Bayer 4x4 halftone gradient field
+    let field = Rect::from_min_max(pos2(strip.right() + 2.0, rect.top()), rect.max);
+    let cell = 3.0_f32;
+    let cols = (field.width() / cell).floor() as usize;
+    let rows = (field.height() / cell).floor() as usize;
+    let ink = Color32::from_rgba_unmultiplied(p.text.r(), p.text.g(), p.text.b(), 170);
+    for gy in 0..rows {
+        for gx in 0..cols {
+            let t = gx as f32 / cols.max(1) as f32;
+            let density = (1.0 - t * 0.72) * 0.82;
+            if density > bayer4(gx, gy) {
+                let col = if gx == cols.saturating_sub(1) && gy % 2 == 0 {
+                    p.ok
+                } else {
+                    ink
+                };
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        pos2(field.left() + gx as f32 * cell, field.top() + gy as f32 * cell),
+                        Vec2::splat(cell - 0.7),
+                    ),
+                    CornerRadius::ZERO,
+                    col,
+                );
+            }
+        }
+    }
+}
+
+/// Bespoke geometric chamfered-stencil timecode renderer (inspired by Alterra / Xileon 92):
+/// true 45-degree octagonal bevels, surgical stencil break notches, diagonal slashed zero,
+/// and a pulsing vermilion colon while recording.
+pub fn dither_stencil_clock(
+    ui: &mut Ui,
+    text: &str,
+    height: f32,
+    recording: bool,
+    time: f64,
+    p: &ThemePalette,
+) {
+    let digit_w = height * 0.58;
+    let colon_w = height * 0.24;
+    let tracking = height * 0.16;
+    let sw = (height * 0.112).clamp(2.8, 6.0);
+
+    let total_w: f32 = text
+        .chars()
+        .enumerate()
+        .map(|(i, ch)| {
+            let w = if ch == ':' { colon_w } else { digit_w };
+            if i > 0 { w + tracking } else { w }
+        })
+        .sum();
+
+    let (rect, _) = ui.allocate_exact_size(vec2(total_w.max(1.0), height), Sense::hover());
+    let painter = ui.painter();
+    let ink = p.text;
+    let stroke = Stroke::new(sw, ink);
+
+    let mut x = rect.left();
+    for ch in text.chars() {
+        if ch == ':' {
+            let cx = x + colon_w * 0.5;
+            let dot_sz = sw * 1.12;
+            let blink = if recording {
+                let wave = ((time * 2.0 * std::f64::consts::PI).sin() * 0.5 + 0.5) as f32;
+                let a = (130.0 + 125.0 * wave) as u8;
+                Color32::from_rgba_unmultiplied(p.rec.r(), p.rec.g(), p.rec.b(), a)
+            } else {
+                p.accent
+            };
+            painter.rect_filled(
+                Rect::from_center_size(pos2(cx, rect.top() + height * 0.31), Vec2::splat(dot_sz)),
+                CornerRadius::ZERO,
+                blink,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(pos2(cx, rect.top() + height * 0.69), Vec2::splat(dot_sz)),
+                CornerRadius::ZERO,
+                blink,
+            );
+            x += colon_w + tracking;
+            continue;
+        }
+
+        let inset = sw * 0.5;
+        let l = x + inset;
+        let r = x + digit_w - inset;
+        let t = rect.top() + inset + 2.0;
+        let b = rect.bottom() - inset - 2.0;
+        let w = (r - l).max(4.0);
+        let my = (t + b) * 0.5;
+        let mx = (l + r) * 0.5;
+        // True 45-degree chamfer in pixel space
+        let chm = (w * 0.28).min((b - t) * 0.20);
+        let gap = sw * 0.58 + 2.2;
+
+        let line = |pts: &[Pos2]| {
+            painter.add(egui::Shape::line(pts.to_vec(), stroke));
+        };
+
+        match ch {
+            '0' => {
+                // Chamfered octagon with diagonal 45-deg slash & dual stencil notches
+                line(&[
+                    pos2(r - chm * 0.95, t),
+                    pos2(l + chm, t),
+                    pos2(l, t + chm),
+                    pos2(l, b - chm * 1.05),
+                ]);
+                line(&[
+                    pos2(l + chm * 0.95, b),
+                    pos2(r - chm, b),
+                    pos2(r, b - chm),
+                    pos2(r, t + chm * 1.05),
+                ]);
+                line(&[
+                    pos2(l + 1.0, b - chm * 0.45),
+                    pos2(r - 1.0, t + chm * 0.45),
+                ]);
+            }
+            '1' => {
+                // Architectural stencil 1: top cap tick, bent stem, split base serif
+                line(&[pos2(mx, t), pos2(mx, t + chm * 0.55)]);
+                line(&[
+                    pos2(l + w * 0.08, t + chm * 0.95),
+                    pos2(mx - chm * 0.45, t + chm * 0.95),
+                    pos2(mx, t + chm * 1.4),
+                    pos2(mx, b - chm * 0.45),
+                    pos2(mx + chm * 0.45, b),
+                    pos2(r, b),
+                ]);
+                line(&[pos2(l, b), pos2(mx - gap * 0.9, b)]);
+            }
+            '2' => {
+                line(&[
+                    pos2(l, t + chm * 1.45),
+                    pos2(l, t + chm),
+                    pos2(l + chm, t),
+                    pos2(r - chm, t),
+                    pos2(r, t + chm),
+                    pos2(r, t + chm * 1.65),
+                    pos2(l, b - chm * 0.55),
+                    pos2(l, b),
+                ]);
+                line(&[pos2(l + gap * 0.95, b), pos2(r, b)]);
+            }
+            '3' => {
+                line(&[
+                    pos2(l + chm * 0.35, t),
+                    pos2(r - chm, t),
+                    pos2(r, t + chm),
+                    pos2(r, my - chm * 0.65),
+                    pos2(r - chm * 0.65, my),
+                    pos2(l + w * 0.28, my),
+                ]);
+                line(&[
+                    pos2(r, my + gap * 0.6),
+                    pos2(r, b - chm),
+                    pos2(r - chm, b),
+                    pos2(l + chm, b),
+                    pos2(l, b - chm * 0.75),
+                ]);
+            }
+            '4' => {
+                line(&[
+                    pos2(r - chm * 0.35, t + 1.0),
+                    pos2(l, my + chm * 0.3),
+                    pos2(r - gap * 0.85, my + chm * 0.3),
+                ]);
+                line(&[pos2(r, t), pos2(r, my + chm * 0.3)]);
+                line(&[pos2(r, my + chm * 0.3 + gap * 0.65), pos2(r, b)]);
+            }
+            '5' => {
+                line(&[pos2(l + gap * 0.85, t), pos2(r, t)]);
+                line(&[
+                    pos2(l, t),
+                    pos2(l, my - chm * 0.65),
+                    pos2(l + chm * 0.65, my),
+                    pos2(r - chm, my),
+                    pos2(r, my + chm),
+                    pos2(r, b - chm),
+                    pos2(r - chm, b),
+                    pos2(l, b),
+                ]);
+            }
+            '6' => {
+                line(&[
+                    pos2(r, t),
+                    pos2(l + chm, t),
+                    pos2(l, t + chm),
+                    pos2(l, b - chm),
+                    pos2(l + chm, b),
+                    pos2(r - chm, b),
+                    pos2(r, b - chm),
+                    pos2(r, my + chm * 0.65),
+                    pos2(r - chm * 0.65, my),
+                    pos2(l + gap * 0.9, my),
+                ]);
+            }
+            '7' => {
+                line(&[
+                    pos2(l, t + chm * 1.25),
+                    pos2(l, t),
+                    pos2(r - chm, t),
+                    pos2(r, t + chm),
+                    pos2(r, t + chm * 1.5),
+                    pos2(l + chm * 0.85, b - chm * 1.45),
+                    pos2(l + chm * 0.85, b),
+                ]);
+            }
+            '8' => {
+                line(&[
+                    pos2(l + chm * 0.55, my),
+                    pos2(l, my - chm * 0.55),
+                    pos2(l, t + chm),
+                    pos2(l + chm, t),
+                    pos2(r - chm, t),
+                    pos2(r, t + chm),
+                    pos2(r, my - chm * 0.55),
+                    pos2(r - chm * 0.55, my),
+                    pos2(l + chm * 0.55, my),
+                ]);
+                line(&[
+                    pos2(l, my + gap * 0.55),
+                    pos2(l, b - chm),
+                    pos2(l + chm, b),
+                    pos2(r - chm, b),
+                    pos2(r, b - chm),
+                    pos2(r, my + gap * 0.55),
+                ]);
+            }
+            '9' => {
+                line(&[
+                    pos2(l, b),
+                    pos2(r - chm, b),
+                    pos2(r, b - chm),
+                    pos2(r, t + chm),
+                    pos2(r - chm, t),
+                    pos2(l + chm, t),
+                    pos2(l, t + chm),
+                    pos2(l, my - chm * 0.65),
+                    pos2(l + chm * 0.65, my),
+                    pos2(r - gap * 0.9, my),
+                ]);
+            }
+            _ => {}
+        }
+
+        x += digit_w + tracking;
+    }
+}
+
 /// Paints a subtle architectural dot-grid and silky radial studio aura behind the main workspace.
 pub fn paint_studio_backdrop(
     painter: &Painter,
@@ -158,6 +647,100 @@ pub fn paint_studio_backdrop(
     recording: bool,
     time: f64,
 ) {
+    if p.is_dither {
+        // Tactile Print / Risograph backdrop: crisp halftone registration matrix + top Bayer ink band,
+        // zero blurry radial neon gradients.
+        let step = 18.0_f32;
+        let dot_alpha = if p.is_dark { 22 } else { 30 };
+        let dot_col = Color32::from_rgba_unmultiplied(p.text3.r(), p.text3.g(), p.text3.b(), dot_alpha);
+        let start_x = ((rect.left() / step).floor() * step) + step * 0.5;
+        let start_y = ((rect.top() / step).floor() * step) + step * 0.5;
+        let mut y = start_y;
+        while y < rect.bottom() {
+            let mut x = start_x;
+            while x < rect.right() {
+                painter.rect_filled(
+                    Rect::from_center_size(pos2(x, y), Vec2::splat(1.4)),
+                    CornerRadius::ZERO,
+                    dot_col,
+                );
+                x += step;
+            }
+            y += step;
+        }
+
+        // Subtle Bayer-dithered ink stipple header along the very top edge (pulses softly in crimson when recording)
+        let band_h = 40.0_f32;
+        let cell = 4.0_f32;
+        let cols = (rect.width() / cell).ceil() as usize;
+        let rows = (band_h / cell).ceil() as usize;
+        let band_tint = if recording { p.rec } else { p.text3 };
+        let band_alpha = if recording {
+            let pulse = 0.75 + 0.25 * ((time * 3.0).sin() as f32);
+            (if p.is_dark { 46.0 } else { 38.0 } * pulse) as u8
+        } else if p.is_dark {
+            24
+        } else {
+            22
+        };
+        let band_col = Color32::from_rgba_unmultiplied(
+            band_tint.r(),
+            band_tint.g(),
+            band_tint.b(),
+            band_alpha,
+        );
+        for gy in 0..rows {
+            let y_norm = gy as f32 / rows.max(1) as f32;
+            let density = (1.0 - y_norm).powf(2.0) * 0.62;
+            let py = rect.top() + gy as f32 * cell;
+            for gx in 0..cols {
+                if density > bayer4(gx, gy) {
+                    let px = rect.left() + gx as f32 * cell;
+                    painter.rect_filled(
+                        Rect::from_min_size(pos2(px, py), Vec2::splat(2.4)),
+                        CornerRadius::ZERO,
+                        band_col,
+                    );
+                }
+            }
+        }
+
+        // Architectural reticles `⊕` in workspace corners + subtle Swiss scale ruler ticks along left margin
+        let reg_col = Color32::from_rgba_unmultiplied(
+            p.border_strong.r(),
+            p.border_strong.g(),
+            p.border_strong.b(),
+            if p.is_dark { 115 } else { 135 },
+        );
+        for corner in [
+            pos2(rect.left() + 36.0, rect.top() + 36.0),
+            pos2(rect.right() - 36.0, rect.top() + 36.0),
+        ] {
+            paint_reticle(painter, corner, 3.6, reg_col);
+        }
+
+        // Swiss vertical precision scale ticks along the left margin of the workspace
+        let tick_x = rect.left() + 30.0;
+        let tick_col = Color32::from_rgba_unmultiplied(
+            p.border_strong.r(),
+            p.border_strong.g(),
+            p.border_strong.b(),
+            if p.is_dark { 65 } else { 85 },
+        );
+        let mut ty = rect.top() + 58.0;
+        let mut idx = 0usize;
+        while ty < rect.bottom() - 36.0 {
+            let len = if idx.is_multiple_of(5) { 7.0 } else { 3.5 };
+            painter.line_segment(
+                [pos2(tick_x, ty), pos2(tick_x + len, ty)],
+                Stroke::new(1.0_f32, tick_col),
+            );
+            ty += 12.0;
+            idx += 1;
+        }
+        return;
+    }
+
     // 1. Silky GPU mesh radial studio aura (zero hard circles!)
     let center = pos2(rect.center().x - 40.0, rect.top() + 140.0);
     let glow_color = if recording { p.rec } else { p.accent };
@@ -269,10 +852,11 @@ pub fn ghost_button(
     };
 
     let painter = ui.painter();
+    let cr = CornerRadius::same(p.control_radius());
     if bg != Color32::TRANSPARENT {
         painter.rect(
             rect,
-            CornerRadius::same(8),
+            cr,
             bg,
             Stroke::new(1.0_f32, if danger { p.danger.gamma_multiply(0.35) } else { p.border }),
             egui::StrokeKind::Inside,
@@ -309,7 +893,7 @@ pub fn icon_button(
     if hovered {
         ui.painter().rect(
             rect,
-            CornerRadius::same(8),
+            CornerRadius::same(p.control_radius()),
             if danger { p.danger_soft } else { p.surface2 },
             Stroke::new(1.0_f32, if danger { p.danger.gamma_multiply(0.35) } else { p.border }),
             egui::StrokeKind::Inside,
@@ -365,7 +949,7 @@ pub fn window_control_button(
     };
     let painter = ui.painter();
     if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, CornerRadius::same(8), bg);
+        painter.rect_filled(rect, CornerRadius::same(p.control_radius()), bg);
     }
     let ic_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
     paint_icon(painter, ic_rect, icon, fg);
@@ -409,15 +993,11 @@ pub fn action_button_styled(
 
     let (bg, border, fg, ic_col) = if primary && enabled {
         let bg = if hovered {
-            Color32::from_rgb(
-                p.accent.r().saturating_add(14),
-                p.accent.g().saturating_add(10),
-                p.accent.b().saturating_add(10),
-            )
+            p.accent.gamma_multiply(0.88)
         } else {
             p.accent
         };
-        (bg, p.accent, Color32::WHITE, Color32::WHITE)
+        (bg, p.accent, p.on_accent, p.on_accent)
     } else {
         let bg = if hovered { p.surface3 } else { p.surface2 };
         let border = if hovered { p.border_strong } else { p.border };
@@ -427,9 +1007,10 @@ pub fn action_button_styled(
     };
 
     let painter = ui.painter();
+    let cr = CornerRadius::same(if p.is_dither { 3 } else { 9 });
     painter.rect(
         rect,
-        CornerRadius::same(9),
+        cr,
         bg,
         Stroke::new(1.0_f32, border),
         egui::StrokeKind::Inside,
@@ -438,7 +1019,7 @@ pub fn action_button_styled(
         let fill_w = rect.width() * pct.clamp(0.0, 1.0);
         if fill_w > 1.0 {
             let fill_rect = Rect::from_min_size(rect.min, vec2(fill_w, rect.height()));
-            painter.rect_filled(fill_rect, CornerRadius::same(9), p.accent_soft);
+            painter.rect_filled(fill_rect, cr, p.accent_soft);
         }
     }
 
@@ -506,9 +1087,10 @@ pub fn toggle_pill(
     } else {
         Stroke::new(1.0_f32, p.border)
     };
+    let container_cr = CornerRadius::same(if p.is_dither { 3 } else { 9 });
     painter.rect(
         rect,
-        CornerRadius::same(9),
+        container_cr,
         container_bg,
         container_stroke,
         egui::StrokeKind::Inside,
@@ -530,7 +1112,7 @@ pub fn toggle_pill(
     };
     painter.rect(
         track_rect,
-        CornerRadius::same(99),
+        CornerRadius::same(p.pill_radius()),
         track_fill,
         track_stroke,
         egui::StrokeKind::Inside,
@@ -541,8 +1123,16 @@ pub fn toggle_pill(
     } else {
         track_rect.left() + 8.0
     };
-    let knob_color = if *on { Color32::WHITE } else { p.text2 };
-    painter.circle_filled(pos2(knob_x, track_rect.center().y), 5.2, knob_color);
+    let knob_color = if *on { p.on_accent } else { p.text2 };
+    if p.is_dither {
+        painter.rect_filled(
+            Rect::from_center_size(pos2(knob_x, track_rect.center().y), Vec2::splat(10.0)),
+            CornerRadius::same(1),
+            knob_color,
+        );
+    } else {
+        painter.circle_filled(pos2(knob_x, track_rect.center().y), 5.2, knob_color);
+    }
 
     let label_color = if !enabled {
         p.text3
@@ -565,7 +1155,7 @@ pub fn toggle_pill(
     }
 }
 
-/// Soft tinted speaker chip (`● Yo ✎` / `● Otros ✎`).
+/// Soft tinted speaker chip (`● Yo ✎` / `● Otros ✎`), or crisp Risograph ink-stamp chip in dither themes.
 pub fn speaker_pill(
     ui: &mut Ui,
     label: &str,
@@ -573,9 +1163,18 @@ pub fn speaker_pill(
     bg: Color32,
     enabled: bool,
     show_pencil: bool,
+    is_dither: bool,
 ) -> Response {
-    let font = FontId::new(12.0, egui::FontFamily::Name("semibold".into()));
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), fg);
+    let display = if is_dither {
+        label.to_uppercase()
+    } else {
+        label.to_string()
+    };
+    let font = FontId::new(
+        if is_dither { 11.0 } else { 12.0 },
+        egui::FontFamily::Name("semibold".into()),
+    );
+    let galley = ui.painter().layout_no_wrap(display.clone(), font.clone(), fg);
     let pencil_w = if show_pencil { 16.0 } else { 0.0 };
     let size = vec2(10.0 + 7.0 + 6.0 + galley.size().x + pencil_w + 10.0, CONTROL_H);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
@@ -585,23 +1184,33 @@ pub fn speaker_pill(
     let painter = ui.painter();
     painter.rect(
         rect,
-        CornerRadius::same(99),
+        CornerRadius::same(if is_dither { 3 } else { 99 }),
         bg,
         Stroke::new(
             1.0_f32,
             if hovered {
-                fg.gamma_multiply(0.8)
+                fg.gamma_multiply(0.9)
+            } else if is_dither {
+                fg.gamma_multiply(0.45)
             } else {
                 fg.gamma_multiply(0.22)
             },
         ),
         egui::StrokeKind::Inside,
     );
-    painter.circle_filled(pos2(rect.left() + 13.0, rect.center().y), 3.3, fg);
+    if is_dither {
+        painter.rect_filled(
+            Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), Vec2::splat(5.5)),
+            CornerRadius::ZERO,
+            fg,
+        );
+    } else {
+        painter.circle_filled(pos2(rect.left() + 13.0, rect.center().y), 3.3, fg);
+    }
     painter.text(
         pos2(rect.left() + 22.0, rect.center().y),
         Align2::LEFT_CENTER,
-        label,
+        display,
         font,
         fg,
     );
@@ -663,6 +1272,115 @@ pub fn record_button(
     let c = rect.center();
     let t = time as f32;
     let lvl = if active { audio_level.clamp(0.0, 1.0) } else { 0.0 };
+
+    if p.is_dither {
+        // Tactile Print 1-Bit Ordered Bayer Dither Orb (clean-room Lambertian sphere + Bayer 4x4).
+        let outer_r = 43.0_f32;
+        let sphere_r = 36.5 + hover_mix * 1.4 + active_mix * (1.2 + lvl * 2.8);
+
+        // Recessed print-plate backing circle + 1px drafting compass ring
+        painter.circle_filled(c, outer_r, p.bg);
+        let ring_col = if active {
+            p.rec
+        } else if hovered {
+            p.accent
+        } else {
+            p.border_strong
+        };
+        painter.circle_stroke(c, outer_r, Stroke::new(1.0_f32, ring_col));
+
+        // 4 technical drafting crosshair ticks (N / S / E / W)
+        for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+            painter.line_segment(
+                [
+                    pos2(c.x + dx * (outer_r - 3.5), c.y + dy * (outer_r - 3.5)),
+                    pos2(c.x + dx * (outer_r + 2.5), c.y + dy * (outer_r + 2.5)),
+                ],
+                Stroke::new(1.0_f32, ring_col),
+            );
+        }
+
+        // Orbiting key-light vector over the 3D sphere
+        let light_ang = t * (0.65 + active_mix * 0.9);
+        let lx = light_ang.cos() * 0.58 - 0.18;
+        let ly = light_ang.sin() * 0.42 - 0.32;
+        let lz = (1.0_f32 - (lx * lx + ly * ly).min(0.85)).sqrt();
+
+        let cell = 3.0_f32;
+        let px_sz = 2.35_f32;
+        let half_cells = (sphere_r / cell).ceil() as i32;
+        let stop_half = 8.5_f32;
+
+        let base_ink = if active {
+            p.rec
+        } else if !enabled {
+            p.text3
+        } else {
+            p.text
+        };
+
+        for gy in -half_cells..=half_cells {
+            let dy = gy as f32 * cell;
+            for gx in -half_cells..=half_cells {
+                let dx = gx as f32 * cell;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist > sphere_r {
+                    continue;
+                }
+                // Carve clean square stop cutout in the center while recording
+                if active_mix > 0.35 && dx.abs() < stop_half + 2.5 && dy.abs() < stop_half + 2.5 {
+                    continue;
+                }
+
+                let nx = dx / sphere_r;
+                let ny = dy / sphere_r;
+                let r2 = (nx * nx + ny * ny).min(1.0);
+                let nz = (1.0 - r2).sqrt();
+
+                // Lambertian diffuse + acoustic wave ripple across the sphere surface
+                let diff = (nx * lx + ny * ly + nz * lz).max(0.0);
+                let wave = ((nx * 4.5 + ny * 3.2 - t * (1.8 + active_mix * 2.4)).sin() * 0.5 + 0.5)
+                    * (0.14 + hover_mix * 0.12 + active_mix * (0.20 + lvl * 0.35));
+                let rim = (1.0 - nz).powf(2.2) * (0.25 + hover_mix * 0.25 + active_mix * 0.35);
+                let lum = (0.10 + diff * 0.78 + wave + rim * 0.45)
+                    * if enabled { 1.0 } else { 0.42 };
+
+                let bx = (gx + half_cells) as usize;
+                let by = (gy + half_cells) as usize;
+                if lum.clamp(0.0, 1.0) > bayer4(bx, by) {
+                    // On hover while idle, tint the sunlit specular crest in vermilion ink!
+                    let dot_col = if !active && hover_mix > 0.15 && (diff > 0.52 || rim > 0.22) {
+                        p.accent
+                    } else {
+                        base_ink
+                    };
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(c.x + dx, c.y + dy), Vec2::splat(px_sz)),
+                        CornerRadius::ZERO,
+                        dot_col,
+                    );
+                }
+            }
+        }
+
+        // Crisp pixel-aligned stop square while recording
+        if active_mix > 0.15 {
+            let sq = Rect::from_center_size(c, Vec2::splat(14.0));
+            painter.rect(
+                sq,
+                CornerRadius::same(1),
+                p.rec,
+                Stroke::new(1.0_f32, p.text),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        return if enabled {
+            resp.on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            resp
+        };
+    }
 
     // 1. Wide, dreamy red atmospheric mist aura behind the orb
     let aura_col = p.rec;
@@ -986,6 +1704,72 @@ pub fn studio_waveform(
     let (rect, _) = ui.allocate_exact_size(vec2(total_w, total_h), Sense::hover());
     let painter = ui.painter();
     let t = time as f32;
+
+    if p.is_dither {
+        // Tactile Print 1-Bit Halftone Spectral Matrix (24x7 crisp square pixels, Bayer-thresholded)
+        let d_cols = 24usize;
+        let d_rows = 7usize;
+        let cell_x = 7.8_f32;
+        let cell_y = 6.5_f32;
+        let px = 4.6_f32;
+        let ox = rect.center().x - (d_cols as f32 - 1.0) * cell_x * 0.5;
+        let oy = rect.center().y - (d_rows as f32 - 1.0) * cell_y * 0.5;
+        let socket_col = Color32::from_rgba_unmultiplied(
+            p.border_strong.r(),
+            p.border_strong.g(),
+            p.border_strong.b(),
+            if p.is_dark { 48 } else { 58 },
+        );
+
+        for c in 0..d_cols {
+            let cx = ox + c as f32 * cell_x;
+            let u = c as f32 / (d_cols - 1) as f32; // 0..1
+            let bell = (1.0 - ((u - 0.5) * 2.0).powi(2)).max(0.0).powf(0.85);
+
+            // Compute target column height (0.0..=1.0)
+            let col_amp = if active {
+                let n = organic_noise(c as f32 * 0.45, 1.3, t * 4.8);
+                let wave = ((u * 14.0 - t * 6.0).sin() * 0.5 + 0.5) * 0.35;
+                ((0.18 + audio_level * 1.15) * (0.45 + 0.55 * n + wave) * (0.35 + 0.65 * bell))
+                    .clamp(0.08, 1.0)
+            } else if busy_import {
+                let sweep = ((u * 8.0 - t * 3.4).sin() * 0.5 + 0.5) * bell;
+                (0.15 + sweep * 0.80).clamp(0.0, 1.0)
+            } else {
+                let breathe = ((u * 6.0 - t * 1.3).sin() * 0.5 + 0.5) * bell;
+                let wake = 0.22 + hover_mix * 0.58;
+                (0.10 + breathe * wake).clamp(0.0, 1.0)
+            };
+
+            for r in 0..d_rows {
+                let cy = oy + r as f32 * cell_y;
+                let dist_center =
+                    ((r as f32 - (d_rows as f32 - 1.0) * 0.5).abs()) / ((d_rows as f32 - 1.0) * 0.5);
+                let px_rect = Rect::from_center_size(pos2(cx, cy), Vec2::splat(px));
+
+                // Bayer halftone falloff from center row outward
+                let strength = ((col_amp - dist_center * 0.85) * 1.55).clamp(0.0, 1.0);
+                if strength > bayer4(c, r) + 0.05 {
+                    let ink = if active {
+                        if dist_center < 0.35 { p.rec } else { p.accent_text }
+                    } else if busy_import || hover_mix > 0.25 {
+                        if dist_center < 0.35 { p.accent } else { p.text }
+                    } else {
+                        p.text2
+                    };
+                    painter.rect_filled(px_rect, CornerRadius::ZERO, ink);
+                } else {
+                    painter.rect_filled(
+                        Rect::from_center_size(pos2(cx, cy), Vec2::splat(1.6)),
+                        CornerRadius::ZERO,
+                        socket_col,
+                    );
+                }
+            }
+        }
+        return;
+    }
+
     let center_col = (cols as f32 - 1.0) * 0.5;
     let center_row = (rows as f32 - 1.0) * 0.5;
     let dot_r = 2.05_f32;
@@ -1121,6 +1905,88 @@ pub fn dashed_import_tile(
     let hovered = enabled && resp.hovered();
 
     let painter = ui.painter();
+    if p.is_dither {
+        let cr = CornerRadius::same(3);
+        painter.rect_filled(rect, cr, p.bg);
+
+        // Resting faint Bayer halftone strip along the right edge
+        let rest_ink = Color32::from_rgba_unmultiplied(
+            p.text3.r(),
+            p.text3.g(),
+            p.text3.b(),
+            if p.is_dark { 36 } else { 42 },
+        );
+        let cell = 4.0_f32;
+        let cols = (rect.width() / cell).floor() as usize;
+        let rows = (rect.height() / cell).floor() as usize;
+        for gy in 1..rows.saturating_sub(1) {
+            for gx in (cols * 2 / 3)..cols.saturating_sub(1) {
+                let fade = (gx as f32 - cols as f32 * 0.66) / (cols as f32 * 0.34).max(1.0);
+                if fade * 0.55 > bayer4(gx, gy) {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            pos2(rect.left() + gx as f32 * cell, rect.top() + gy as f32 * cell),
+                            Vec2::splat(2.4),
+                        ),
+                        CornerRadius::ZERO,
+                        rest_ink,
+                    );
+                }
+            }
+        }
+
+        // Live pointer-tracking 1-bit Bayer spotlight on hover!
+        if hovered {
+            if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
+                let spot_col = Color32::from_rgba_unmultiplied(
+                    p.accent.r(),
+                    p.accent.g(),
+                    p.accent.b(),
+                    if p.is_dark { 115 } else { 95 },
+                );
+                paint_dither_spotlight(painter, rect, pointer, spot_col, 4.0, 96.0, 0.92);
+            }
+        }
+
+        let dash_color = if hovered { p.accent } else { p.border_strong };
+        paint_dashed_rect(painter, rect, 3.0, Stroke::new(1.0_f32, dash_color), 4.0, 3.0);
+
+        let badge = Rect::from_center_size(pos2(rect.left() + 27.0, rect.center().y), vec2(32.0, 32.0));
+        painter.rect(
+            badge,
+            CornerRadius::same(2),
+            if hovered { p.accent } else { p.surface2 },
+            Stroke::new(1.0_f32, if hovered { p.accent } else { p.border_strong }),
+            egui::StrokeKind::Inside,
+        );
+        paint_icon(
+            painter,
+            Rect::from_center_size(badge.center(), vec2(15.0, 15.0)),
+            Icon::Upload,
+            if hovered { p.on_accent } else { p.accent_text },
+        );
+
+        painter.text(
+            pos2(badge.right() + 11.0, rect.center().y - 8.5),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::new(13.0, egui::FontFamily::Name("semibold".into())),
+            if enabled { p.text } else { p.text3 },
+        );
+        painter.text(
+            pos2(badge.right() + 11.0, rect.center().y + 8.5),
+            Align2::LEFT_CENTER,
+            subtitle,
+            FontId::proportional(11.0),
+            p.text3,
+        );
+        return if enabled {
+            resp.on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            resp
+        };
+    }
+
     painter.rect_filled(
         rect,
         CornerRadius::same(12),

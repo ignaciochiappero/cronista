@@ -49,6 +49,11 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    let theme_override = args
+        .windows(2)
+        .find(|w| w[0] == "--theme")
+        .map(|w| w[1].clone());
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Cronista")
         // Wayland ignores runtime window icons; the compositor matches this
@@ -72,6 +77,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Cronista",
         options,
-        Box::new(|cc| Ok(Box::new(CronistaApp::new(cc).expect("init CronistaApp")))),
+        Box::new(move |cc| {
+            Ok(Box::new(
+                CronistaApp::new_with_theme(cc, theme_override.clone()).expect("init CronistaApp"),
+            ))
+        }),
     )
 }
