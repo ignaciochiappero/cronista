@@ -692,6 +692,9 @@ impl DictationHost {
     }
 
     /// No floating HUD on Linux; kept for API parity with Windows.
+    pub fn set_hud_theme(&self, _theme_id: &str, _system_dark: bool) {}
+
+    /// No floating HUD on Linux; kept for API parity with Windows.
     pub fn set_pinned_hud(&self, _pinned: bool) {}
 
     pub fn shutdown(&self) {

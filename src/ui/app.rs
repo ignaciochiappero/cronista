@@ -175,6 +175,7 @@ impl CronistaApp {
             .unwrap_or(settings.theme);
         let palette = palette_for(&active_theme, system_dark);
         apply_to_egui(&cc.egui_ctx, &palette);
+        ctrl.set_dictation_hud_theme(&active_theme, system_dark);
 
         let items = ctrl.recordings("");
         let banner = if !ctrl.recorder_error.is_empty() {
@@ -2974,6 +2975,7 @@ impl CronistaApp {
                                     self.theme_id = id.to_string();
                                     let pal = palette_for(&self.theme_id, self.system_dark);
                                     apply_to_egui(ctx, &pal);
+                                    self.ctrl.set_dictation_hud_theme(&self.theme_id, self.system_dark);
                                     self.ctrl.save_preferences(
                                         None, None, None, None, Some(id), None, None,
                                     );

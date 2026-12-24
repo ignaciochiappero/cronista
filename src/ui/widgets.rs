@@ -919,39 +919,42 @@ pub fn solid_button(ui: &mut Ui, label: &str, fill: Color32, text: Color32) -> R
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let bg = if resp.hovered() { fill.gamma_multiply(0.88) } else { fill };
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(8), bg);
+    painter.rect_filled(rect, CornerRadius::same(2), bg);
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, text);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Modern minimalist frameless window control button (Minimize / Maximize / Close).
+/// Industrial hardware frameless window control key (Minimize / Maximize / Close).
 pub fn window_control_button(
     ui: &mut Ui,
     icon: Icon,
     p: &ThemePalette,
     is_close: bool,
 ) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(38.0, 32.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 28.0), Sense::click());
     let hovered = resp.hovered();
-    let bg = if hovered && is_close {
-        p.danger_soft
+    let (bg, border, fg) = if hovered && is_close {
+        (p.rec, p.rec, Color32::WHITE)
     } else if hovered {
-        p.surface2
+        (p.surface3, p.border_strong, p.text)
+    } else if is_close {
+        (p.bg, p.border_strong, p.text2)
     } else {
-        Color32::TRANSPARENT
-    };
-    let fg = if hovered && is_close {
-        p.danger
-    } else if hovered {
-        p.text
-    } else {
-        p.text2
+        (p.bg, p.border, p.text2)
     };
     let painter = ui.painter();
-    if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, CornerRadius::same(p.control_radius()), bg);
+    if is_close {
+        paint_chamfer_frame(painter, rect, 4.0, bg, Stroke::new(1.0_f32, border));
+    } else {
+        painter.rect(
+            rect,
+            CornerRadius::same(2),
+            bg,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
     }
-    let ic_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
+    let ic_rect = Rect::from_center_size(rect.center(), Vec2::splat(13.5));
     paint_icon(painter, ic_rect, icon, fg);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }

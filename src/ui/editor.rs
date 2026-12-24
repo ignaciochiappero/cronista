@@ -10,11 +10,14 @@ use crate::timeline::Timeline;
 use crate::ui::i18n::Strings;
 use crate::ui::icons::{paint_icon, Icon};
 use crate::ui::theme::ThemePalette;
-use crate::ui::widgets::{action_button_styled, control_row, ghost_button, row_with_note, CONTROL_H};
+use crate::ui::widgets::{
+    action_button_styled, chamfer_frame_shape, control_row, dither_progress_bar, ghost_button,
+    paint_corner_brackets, paint_hazard_stripes, paint_reticle, row_with_note, CONTROL_H,
+};
 use egui::{
     pos2, vec2, Align, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Frame, Image,
     Key, Layout, Margin, Painter, Rect, Response, RichText, Sense, Shape, Stroke, TextureHandle,
-    TextureOptions, Ui,
+    TextureOptions, Ui, Vec2,
 };
 use egui::epaint::RectShape;
 use std::fs;
@@ -440,13 +443,29 @@ impl Editor {
     pub fn ui(&mut self, ui: &mut Ui, p: &ThemePalette, s: &Strings) -> Option<EditorAction> {
         self.poll(ui.ctx());
         let mut action = None;
-        Frame::new()
-            .fill(p.surface)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .corner_radius(CornerRadius::same(18))
-            .inner_margin(Margin::symmetric(24, 22))
+        let bg_idx = ui.painter().add(Shape::Noop);
+        let frame_resp = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .inner_margin(Margin::symmetric(24, 20))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                // Top industrial telemetry header strip
+                ui.horizontal(|ui| {
+                    let (hz_r, _) = ui.allocate_exact_size(vec2(30.0, 8.0), Sense::hover());
+                    paint_hazard_stripes(ui.painter(), hz_r, p.accent, 5.0, 1.8);
+                    ui.label(
+                        RichText::new("TIMELINE // SEGMENT EDITOR")
+                            .font(semibold(9.5))
+                            .color(p.text3),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (ret_r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                        paint_reticle(ui.painter(), ret_r.center(), 3.2, p.border_strong);
+                    });
+                });
+                ui.add_space(6.0);
+
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(s.editor_title).font(semibold(17.0)).color(p.text));
@@ -456,7 +475,7 @@ impl Editor {
                         );
                     });
                 });
-                ui.add_space(16.0);
+                ui.add_space(14.0);
 
                 if let Some(err) = &self.error {
                     ui.label(RichText::new(err).size(13.0).color(p.danger));
@@ -471,7 +490,7 @@ impl Editor {
                 if !self.ready {
                     ui.label(RichText::new(s.preview_loading).size(13.0).color(p.text2));
                     ui.add_space(8.0);
-                    ui.add(egui::ProgressBar::new(self.progress).desired_height(4.0));
+                    dither_progress_bar(ui, self.progress, 12.0, p);
                     ui.add_space(14.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ghost_button(ui, None, s.cancel, p, false).clicked() {
@@ -494,6 +513,15 @@ impl Editor {
                 ui.add_space(12.0);
                 action = self.draw_footer(ui, p, s);
             });
+        ui.painter().set(
+            bg_idx,
+            chamfer_frame_shape(
+                frame_resp.response.rect,
+                12.0,
+                p.surface,
+                Stroke::new(1.0_f32, p.border_strong),
+            ),
+        );
         action
     }
 
@@ -504,10 +532,10 @@ impl Editor {
         let h = (w * 9.0 / 16.0).min(room);
         let (row, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         let rect = Rect::from_center_size(row.center(), vec2(h * 16.0 / 9.0, h));
-        ui.painter().rect_filled(rect, CornerRadius::same(12), Color32::BLACK);
+        ui.painter().rect_filled(rect, CornerRadius::same(2), Color32::BLACK);
         match &self.frame {
             Some(tex) => {
-                ui.put(rect, Image::new((tex.id(), rect.size())).corner_radius(12));
+                ui.put(rect, Image::new((tex.id(), rect.size())).corner_radius(2));
             }
             None => {
                 ui.painter().text(
@@ -519,6 +547,13 @@ impl Editor {
                 );
             }
         }
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(2),
+            Stroke::new(1.0_f32, p.border_strong),
+            egui::StrokeKind::Inside,
+        );
+        paint_corner_brackets(ui.painter(), rect.shrink(5.0), 9.0, p.accent.gamma_multiply(0.85));
     }
 
     fn draw_tools(&mut self, ui: &mut Ui, p: &ThemePalette, s: &Strings) {
@@ -933,7 +968,7 @@ impl Editor {
                 pos2(x + 4.0, rect.top() + RULER_H - 8.0),
                 Align2::LEFT_BOTTOM,
                 clock(t),
-                FontId::monospace(10.0),
+                semibold(9.5),
                 p.text3,
             );
             t += step;
@@ -975,21 +1010,36 @@ impl Editor {
     fn paint_wave(&self, painter: &Painter, wave: Rect, p: &ThemePalette, t_of: impl Fn(f32) -> f64) {
         let mid = wave.center().y;
         let half = wave.height() / 2.0 - 6.0;
+        // Subtle technical telemetry baseline + quarter rules
+        let grid_col = Color32::from_rgba_unmultiplied(
+            p.border_strong.r(),
+            p.border_strong.g(),
+            p.border_strong.b(),
+            if p.is_dark { 45 } else { 55 },
+        );
+        painter.line_segment([pos2(wave.left(), mid), pos2(wave.right(), mid)], Stroke::new(1.0, grid_col));
+
         let sections = self.timeline.sections();
+        let step = 3.0_f32;
         let mut x = wave.left().floor();
         while x < wave.right() {
-            let (t0, t1) = (t_of(x), t_of(x + 1.0));
+            let (t0, t1) = (t_of(x), t_of(x + step));
             let i0 = ((t0 * PEAKS_PER_SEC as f64).floor().max(0.0)) as usize;
             let i1 = ((t1 * PEAKS_PER_SEC as f64).ceil() as usize).max(i0 + 1).min(self.peaks.len());
             let peak = self.peaks.get(i0..i1).map(|s| s.iter().copied().fold(0.0_f32, f32::max)).unwrap_or(0.0);
-            let amp = ((peak / self.loudest).sqrt() * half).max(0.6);
+            let amp = (((peak / self.loudest).sqrt() * half) / 2.0).round() * 2.0;
+            let amp = amp.max(2.0);
             let keep = sections
                 .get(self.timeline.section_at((t0 + t1) / 2.0))
                 .map(|s| s.keep)
                 .unwrap_or(true);
-            let color = if keep { p.accent } else { p.text3.gamma_multiply(0.55) };
-            painter.line_segment([pos2(x + 0.5, mid - amp), pos2(x + 0.5, mid + amp)], Stroke::new(1.0_f32, color));
-            x += 1.0;
+            let color = if keep { p.accent } else { p.text3.gamma_multiply(0.45) };
+            painter.rect_filled(
+                Rect::from_min_max(pos2(x, mid - amp), pos2(x + 2.0, mid + amp)),
+                CornerRadius::ZERO,
+                color,
+            );
+            x += step;
         }
     }
 
@@ -1028,30 +1078,30 @@ impl Editor {
                 }
             }
 
-            // Crisp top-left clip state badge when the section is wide enough
+            // Crisp top-left clip state stamp badge when the section is wide enough
             if sections.len() > 1 || !sec.keep {
-                let label = if sec.keep { s.clip_keep_badge } else { s.clip_skip_badge };
+                let label = if sec.keep { s.clip_keep_badge } else { s.clip_skip_badge }.to_uppercase();
                 let min_w = if sec.keep { 76.0 } else { 66.0 };
                 if r.width() >= min_w {
                     let pill_w = (label.len() as f32 * 6.2 + 14.0).min(r.width() - 12.0);
                     let pill = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 6.0), vec2(pill_w, 18.0));
-                    let (bg, fg) = if sec.keep {
-                        (
-                            Color32::from_rgba_unmultiplied(16, 18, 24, 215),
-                            p.ok,
-                        )
+                    let (bg, fg, border_c) = if sec.keep {
+                        (p.bg.gamma_multiply(0.92), p.ok, p.ok.gamma_multiply(0.65))
                     } else {
-                        (
-                            Color32::from_rgba_unmultiplied(16, 18, 24, 225),
-                            p.text3,
-                        )
+                        (p.bg.gamma_multiply(0.92), p.text3, p.border_strong)
                     };
-                    painter.rect_filled(pill, CornerRadius::same(5), bg);
+                    painter.rect(
+                        pill,
+                        CornerRadius::same(2),
+                        bg,
+                        Stroke::new(1.0_f32, border_c),
+                        egui::StrokeKind::Inside,
+                    );
                     painter.text(
                         pill.center(),
                         Align2::CENTER_CENTER,
                         label,
-                        semibold(10.0),
+                        semibold(9.5),
                         fg,
                     );
                 }
@@ -1064,18 +1114,14 @@ impl Editor {
                     let col = if hot { p.accent } else { p.text };
                     let w = if hot { 3.0 } else { 2.0 };
                     painter.line_segment([pos2(x, body.top()), pos2(x, body.bottom())], Stroke::new(w, col));
-                    // Tactile Filmora-style trim grip handle at mid-height
+                    // Sharp industrial trim grip handle at mid-height
                     let grip = Rect::from_center_size(pos2(x, body.center().y), vec2(if hot { 8.0 } else { 6.0 }, 24.0));
-                    painter.rect_filled(grip, CornerRadius::same(3), col);
+                    painter.rect_filled(grip, CornerRadius::same(1), col);
                 }
             }
             if self.selected == Some(i) {
                 let outline = r.shrink(1.0);
-                let mut corners = body_corners(outline, body.shrink(1.0), BODY_RADIUS - 1, true, true);
-                for c in [&mut corners.nw, &mut corners.ne, &mut corners.sw, &mut corners.se] {
-                    *c = (*c).max(6);
-                }
-                painter.rect_stroke(outline, corners, Stroke::new(2.0_f32, p.accent), egui::StrokeKind::Inside);
+                painter.rect_stroke(outline, CornerRadius::same(2), Stroke::new(2.0_f32, p.accent), egui::StrokeKind::Inside);
             }
         }
     }
@@ -1095,17 +1141,17 @@ impl Editor {
         painter.line_segment([pos2(x0, body.top()), pos2(x0, body.bottom())], Stroke::new(2.0, p.accent));
         painter.line_segment([pos2(x1, body.top()), pos2(x1, body.bottom())], Stroke::new(2.0, p.accent));
 
-        // Floating duration badge at bottom-center of the dragged range
+        // Floating architectural duration badge at bottom-center of the dragged range
         let label = format!("{} → {}  ({})", clock(a), clock(b), clock(b - a));
-        let galley = painter.layout_no_wrap(label, FontId::monospace(10.5), Color32::WHITE);
+        let galley = painter.layout_no_wrap(label, semibold(10.5), p.on_accent);
         let pill_w = galley.size().x + 14.0;
         let cx = sel.center().x.clamp(body.left() + pill_w * 0.5 + 4.0, body.right() - pill_w * 0.5 - 4.0);
         let pill = Rect::from_center_size(pos2(cx, body.bottom() - 15.0), vec2(pill_w, 20.0));
-        painter.rect_filled(pill, CornerRadius::same(6), p.accent);
+        painter.rect_filled(pill, CornerRadius::same(2), p.accent);
         painter.galley(
             pos2(pill.center().x - galley.size().x * 0.5, pill.center().y - galley.size().y * 0.5),
             galley,
-            Color32::WHITE,
+            p.on_accent,
         );
     }
 
@@ -1277,7 +1323,7 @@ fn tool_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, enabled: bool
         (p.surface2, p.border, if enabled { p.text2 } else { p.text3 })
     };
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(8), bg, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(2), bg, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     let icon_rect = Rect::from_center_size(pos2(rect.left() + 11.0 + 7.5, rect.center().y), vec2(15.0, 15.0));
     paint_icon(painter, icon_rect, icon, fg);
     painter.text(pos2(rect.left() + 33.0, rect.center().y), Align2::LEFT_CENTER, label, font, fg);
@@ -1300,7 +1346,7 @@ fn compact_tool_button(ui: &mut Ui, label: &str, enabled: bool, p: &ThemePalette
         (p.surface2, p.border, if enabled { p.text2 } else { p.text3 })
     };
     let painter = ui.painter();
-    painter.rect(rect, CornerRadius::same(8), bg, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(2), bg, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
     if enabled {
         resp.on_hover_cursor(CursorIcon::PointingHand)

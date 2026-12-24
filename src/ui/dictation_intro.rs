@@ -1325,11 +1325,11 @@ pub fn show_visual_guide_modal(
                         p.bg
                     };
                     let st = if sel {
-                        Stroke::new(1.0, p.border_strong)
+                        Stroke::new(1.0, p.accent)
                     } else {
                         Stroke::new(1.0, p.border)
                     };
-                    ui.painter().rect(tr, CornerRadius::same(8), bg, st, egui::StrokeKind::Inside);
+                    ui.painter().rect(tr, CornerRadius::same(2), bg, st, egui::StrokeKind::Inside);
                     paint_icon(
                         ui.painter(),
                         Rect::from_center_size(pos2(tr.left() + 14.0, tr.center().y), vec2(13.0, 13.0)),
@@ -1349,23 +1349,24 @@ pub fn show_visual_guide_modal(
                     }
                 }
 
-                // Crisp top-right × close button
+                // Industrial chamfered top-right stencil × close key
                 let (xr, xresp) = ui.allocate_exact_size(vec2(close_w, 32.0), Sense::click());
                 let xresp = xresp
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(if s.is_es { "Cerrar (Esc)" } else { "Close (Esc)" });
-                if xresp.hovered() {
-                    ui.painter().rect_filled(xr, CornerRadius::same(8), p.surface2);
-                }
-                let xc = xr.center();
-                let x_col = if xresp.hovered() { p.text } else { p.text3 };
-                ui.painter().line_segment(
-                    [pos2(xc.x - 4.5, xc.y - 4.5), pos2(xc.x + 4.5, xc.y + 4.5)],
-                    Stroke::new(1.6, x_col),
+                let x_hov = xresp.hovered();
+                ui.painter().rect(
+                    xr,
+                    CornerRadius::same(2),
+                    if x_hov { p.rec } else { p.bg },
+                    Stroke::new(1.0, if x_hov { p.rec } else { p.border_strong }),
+                    egui::StrokeKind::Inside,
                 );
-                ui.painter().line_segment(
-                    [pos2(xc.x + 4.5, xc.y - 4.5), pos2(xc.x - 4.5, xc.y + 4.5)],
-                    Stroke::new(1.6, x_col),
+                paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(xr.center(), Vec2::splat(13.5)),
+                    Icon::WinClose,
+                    if x_hov { Color32::WHITE } else { p.text2 },
                 );
                 if xresp.clicked() {
                     keep_open = false;

@@ -470,6 +470,8 @@ mod win_impl {
         drag_start_cursor: (i32, i32),
         drag_start_win: (i32, i32),
         cur_size: (i32, i32),
+        theme_id: String,
+        system_dark: bool,
     }
 
     impl Default for HudState {
@@ -492,6 +494,8 @@ mod win_impl {
                 drag_start_cursor: (0, 0),
                 drag_start_win: (0, 0),
                 cur_size: (SURF_IDLE_W, SURF_IDLE_H),
+                theme_id: "dark".to_string(),
+                system_dark: true,
             }
         }
     }
@@ -673,7 +677,7 @@ mod win_impl {
     }
 
     unsafe fn refresh_layered_hud(hud_hwnd: HWND, pos: Option<(i32, i32)>, shared: &Shared) {
-        let (phase, preview, level, bars, tick, hotkey_label, lang_es, push_to_talk, hover) = {
+        let (phase, preview, level, bars, tick, hotkey_label, lang_es, push_to_talk, hover, theme_id, system_dark) = {
             let h = shared.hud.lock().unwrap();
             (
                 h.phase.clone(),
@@ -685,6 +689,8 @@ mod win_impl {
                 h.lang_es,
                 h.push_to_talk,
                 h.hover,
+                h.theme_id.clone(),
+                h.system_dark,
             )
         };
         let inp = HudRenderInput {
@@ -697,6 +703,8 @@ mod win_impl {
             lang_es,
             push_to_talk,
             hover,
+            theme_id: &theme_id,
+            system_dark,
         };
         update_layered_hud(hud_hwnd, pos, &inp);
     }
@@ -1603,6 +1611,15 @@ mod win_impl {
             }
         }
 
+        pub fn set_hud_theme(&self, theme_id: &str, system_dark: bool) {
+            {
+                let mut st = self.shared.hud.lock().unwrap();
+                st.theme_id = theme_id.to_string();
+                st.system_dark = system_dark;
+            }
+            self.shared.notify_hud();
+        }
+
         pub fn set_pinned_hud(&self, pinned: bool) {
             {
                 let mut st = self.shared.hud.lock().unwrap();
@@ -1671,6 +1688,7 @@ mod win_impl {
 
         pub fn update_config(&self, _cfg: DictationConfig) {}
         pub fn trigger_toggle(&self) {}
+        pub fn set_hud_theme(&self, _theme_id: &str, _system_dark: bool) {}
         pub fn set_pinned_hud(&self, _pinned: bool) {}
         pub fn shutdown(&self) {}
     }

@@ -1,13 +1,15 @@
-//! Minimalist matte per-pixel-alpha renderer for Cronista's floating dictation bar
-//! (`UpdateLayeredWindow` + `WS_EX_LAYERED`).
+//! Off-Grid Industrial Telemetry × 1-Bit Ditherpunk per-pixel-alpha renderer for Cronista's
+//! floating dictation bar (`UpdateLayeredWindow` + `WS_EX_LAYERED`).
 //!
-//! Generous, legible, and universally intuitive (classic Microphone icon -> Stop square
-//! + live monochrome waveform -> Checkmark), built strictly in Cronista's calm flat matte
-//! `#111216` studio palette with a whisper-thin `1px` neutral hairline border.
+//! Dynamically syncs with all 10 Cronista themes, rendering a true 45-degree chamfered plate,
+//! hard risograph offset shadow, diagonal hazard telemetry strip, 1-bit Bayer 4x4 halftone
+//! texture, and crisp square pixel-matrix audio meters.
 
 #[cfg(windows)]
 pub mod render {
     use crate::engine::dictation::HudPhase;
+    use crate::ui::theme::{palette_for, ThemePalette};
+    use egui::Color32;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
@@ -23,11 +25,11 @@ pub mod render {
     };
     use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
-    /// Shadow padding around the bar so the grounded drop shadow fades out seamlessly.
+    /// Shadow padding around the bar for hard offset print shadow + crisp anti-aliased edge.
     pub const SHADOW_PAD: i32 = 16;
-    pub const PILL_IDLE_W: i32 = 356;
+    pub const PILL_IDLE_W: i32 = 364;
     pub const PILL_IDLE_H: i32 = 54;
-    pub const PILL_ACTIVE_W: i32 = 508;
+    pub const PILL_ACTIVE_W: i32 = 516;
     pub const PILL_ACTIVE_H: i32 = 66;
 
     pub const SURF_IDLE_W: i32 = PILL_IDLE_W + SHADOW_PAD * 2;
@@ -35,19 +37,22 @@ pub mod render {
     pub const SURF_ACTIVE_W: i32 = PILL_ACTIVE_W + SHADOW_PAD * 2;
     pub const SURF_ACTIVE_H: i32 = PILL_ACTIVE_H + SHADOW_PAD * 2;
 
-    // Cronista native dark palette (from src/ui/theme.rs)
-    const SURFACE: (f32, f32, f32) = (0x11 as f32 / 255.0, 0x12 as f32 / 255.0, 0x16 as f32 / 255.0);
-    const SURFACE_HOV: (f32, f32, f32) = (0x15 as f32 / 255.0, 0x16 as f32 / 255.0, 0x1B as f32 / 255.0);
-    const BTN_BG: (f32, f32, f32) = (0x1C as f32 / 255.0, 0x1E as f32 / 255.0, 0x26 as f32 / 255.0);
-    const CHIP_BG: (f32, f32, f32) = (0x18 as f32 / 255.0, 0x19 as f32 / 255.0, 0x20 as f32 / 255.0);
-    const ICON_HOV_BG: (f32, f32, f32) = (0x21 as f32 / 255.0, 0x23 as f32 / 255.0, 0x2B as f32 / 255.0);
-    const TEXT_PRIMARY: (f32, f32, f32) = (0xEC as f32 / 255.0, 0xEC as f32 / 255.0, 0xEF as f32 / 255.0);
-    const TEXT_MUTED: (f32, f32, f32) = (0x96 as f32 / 255.0, 0x98 as f32 / 255.0, 0xA2 as f32 / 255.0);
-    const TEXT_DIM: (f32, f32, f32) = (0x72 as f32 / 255.0, 0x74 as f32 / 255.0, 0x7E as f32 / 255.0);
-    const ACCENT: (f32, f32, f32) = (1.0, 0x5A as f32 / 255.0, 0x4E as f32 / 255.0);
-    const OK_GREEN: (f32, f32, f32) = (0x3D as f32 / 255.0, 0xDC as f32 / 255.0, 0x97 as f32 / 255.0);
-    const OK_BG: (f32, f32, f32) = (0x15 as f32 / 255.0, 0x28 as f32 / 255.0, 0x20 as f32 / 255.0);
-    const WARN_AMBER: (f32, f32, f32) = (0xF5 as f32 / 255.0, 0xB7 as f32 / 255.0, 0x4F as f32 / 255.0);
+    const BAYER4: [[f32; 4]; 4] = [
+        [0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0],
+        [12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0],
+        [3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0],
+        [15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0],
+    ];
+
+    #[inline]
+    fn c32(c: Color32) -> (f32, f32, f32) {
+        (c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0)
+    }
+
+    #[inline]
+    fn rgba(c: (f32, f32, f32), a: f32) -> (f32, f32, f32, f32) {
+        (c.0, c.1, c.2, a)
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub enum HoverZone {
@@ -68,6 +73,8 @@ pub mod render {
         pub lang_es: bool,
         pub push_to_talk: bool,
         pub hover: HoverZone,
+        pub theme_id: &'a str,
+        pub system_dark: bool,
     }
 
     pub fn surface_size(compact: bool) -> (i32, i32) {
@@ -152,6 +159,171 @@ pub mod render {
             self.px[idx + 1] = (out_g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             self.px[idx + 2] = (out_r.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             self.px[idx + 3] = (out_a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+
+        #[inline]
+        fn sd_chamfer_rect(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, ch: f32) -> f32 {
+            let dx = (px - cx).abs();
+            let dy = (py - cy).abs();
+            let d_box = (dx - hx).max(dy - hy);
+            let d_diag = (dx + dy - (hx + hy - ch)) * std::f32::consts::FRAC_1_SQRT_2;
+            d_box.max(d_diag)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn fill_chamfer_rect(
+            &mut self,
+            x0: f32,
+            y0: f32,
+            x1: f32,
+            y1: f32,
+            ch: f32,
+            rgba: (f32, f32, f32, f32),
+        ) {
+            let cx = (x0 + x1) * 0.5;
+            let cy = (y0 + y1) * 0.5;
+            let hx = (x1 - x0) * 0.5;
+            let hy = (y1 - y0) * 0.5;
+            let min_x = ((x0 - 1.5).floor() as i32).max(0);
+            let max_x = ((x1 + 1.5).ceil() as i32).min(self.w as i32 - 1);
+            let min_y = ((y0 - 1.5).floor() as i32).max(0);
+            let max_y = ((y1 + 1.5).ceil() as i32).min(self.h as i32 - 1);
+
+            for y in min_y..=max_y {
+                let fy = y as f32 + 0.5;
+                for x in min_x..=max_x {
+                    let fx = x as f32 + 0.5;
+                    let d = Self::sd_chamfer_rect(fx, fy, cx, cy, hx, hy, ch);
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    if cov > 0.001 {
+                        self.blend_pixel(x, y, rgba.0, rgba.1, rgba.2, rgba.3 * cov);
+                    }
+                }
+            }
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn stroke_chamfer_rect(
+            &mut self,
+            x0: f32,
+            y0: f32,
+            x1: f32,
+            y1: f32,
+            ch: f32,
+            thickness: f32,
+            rgba: (f32, f32, f32, f32),
+        ) {
+            let cx = (x0 + x1) * 0.5;
+            let cy = (y0 + y1) * 0.5;
+            let hx = (x1 - x0) * 0.5;
+            let hy = (y1 - y0) * 0.5;
+            let min_x = ((x0 - 1.5).floor() as i32).max(0);
+            let max_x = ((x1 + 1.5).ceil() as i32).min(self.w as i32 - 1);
+            let min_y = ((y0 - 1.5).floor() as i32).max(0);
+            let max_y = ((y1 + 1.5).ceil() as i32).min(self.h as i32 - 1);
+            let half_t = thickness * 0.5;
+
+            for y in min_y..=max_y {
+                let fy = y as f32 + 0.5;
+                for x in min_x..=max_x {
+                    let fx = x as f32 + 0.5;
+                    let d = Self::sd_chamfer_rect(fx, fy, cx, cy, hx, hy, ch);
+                    let sd = (d + half_t).abs() - half_t;
+                    let cov = (0.5 - sd).clamp(0.0, 1.0);
+                    if cov > 0.001 {
+                        self.blend_pixel(x, y, rgba.0, rgba.1, rgba.2, rgba.3 * cov);
+                    }
+                }
+            }
+        }
+
+        /// Paints a crisp 45-degree diagonal hazard/telemetry stripe bar inside `[x0..x1, y0..y1]`.
+        #[allow(clippy::too_many_arguments)]
+        fn fill_hazard_strip(
+            &mut self,
+            x0: f32,
+            y0: f32,
+            x1: f32,
+            y1: f32,
+            rgba: (f32, f32, f32, f32),
+        ) {
+            let min_x = (x0.floor() as i32).max(0);
+            let max_x = (x1.ceil() as i32).min(self.w as i32 - 1);
+            let min_y = (y0.floor() as i32).max(0);
+            let max_y = (y1.ceil() as i32).min(self.h as i32 - 1);
+            for y in min_y..=max_y {
+                for x in min_x..=max_x {
+                    let phase = (x + y).rem_euclid(6);
+                    if phase < 2 {
+                        self.blend_pixel(x, y, rgba.0, rgba.1, rgba.2, rgba.3);
+                    }
+                }
+            }
+        }
+
+        /// Paints a subtle 1-bit Bayer 4x4 halftone gradient clipped inside the chamfered body.
+        #[allow(clippy::too_many_arguments)]
+        fn fill_bayer_stipple(
+            &mut self,
+            bx0: f32,
+            by0: f32,
+            bx1: f32,
+            by1: f32,
+            ch: f32,
+            start_x: f32,
+            rgba: (f32, f32, f32, f32),
+        ) {
+            let cx = (bx0 + bx1) * 0.5;
+            let cy = (by0 + by1) * 0.5;
+            let hx = (bx1 - bx0) * 0.5 - 2.0;
+            let hy = (by1 - by0) * 0.5 - 2.0;
+            let cell = 3;
+            let x_start = (start_x.floor() as i32).max(bx0 as i32 + 2);
+            let x_end = (bx1 as i32 - 3).min(self.w as i32 - 1);
+            let y_start = (by0 as i32 + 3).max(0);
+            let y_end = (by1 as i32 - 3).min(self.h as i32 - 1);
+            let span = (x_end - x_start).max(1) as f32;
+
+            let mut y = y_start;
+            let mut gy = 0usize;
+            while y < y_end {
+                let mut x = x_start;
+                let mut gx = 0usize;
+                while x < x_end {
+                    let t = (x - x_start) as f32 / span;
+                    let density = t * 0.58;
+                    if density > BAYER4[gy & 3][gx & 3] {
+                        let fx = x as f32 + 1.0;
+                        let fy = y as f32 + 1.0;
+                        if Self::sd_chamfer_rect(fx, fy, cx, cy, hx, hy, ch) < 0.0 {
+                            self.fill_rect_crisp(x, y, x + 2, y + 2, rgba);
+                        }
+                    }
+                    x += cell;
+                    gx += 1;
+                }
+                y += cell;
+                gy += 1;
+            }
+        }
+
+        fn fill_rect_crisp(
+            &mut self,
+            x0: i32,
+            y0: i32,
+            x1: i32,
+            y1: i32,
+            rgba: (f32, f32, f32, f32),
+        ) {
+            let min_x = x0.max(0);
+            let max_x = x1.min(self.w as i32);
+            let min_y = y0.max(0);
+            let max_y = y1.min(self.h as i32);
+            for y in min_y..max_y {
+                for x in min_x..max_x {
+                    self.blend_pixel(x, y, rgba.0, rgba.1, rgba.2, rgba.3);
+                }
+            }
         }
 
         #[inline]
@@ -264,23 +436,6 @@ pub mod render {
             }
         }
 
-        fn fill_disc(&mut self, cx: f32, cy: f32, rad: f32, rgba: (f32, f32, f32, f32)) {
-            let min_x = ((cx - rad - 1.5).floor() as i32).max(0);
-            let max_x = ((cx + rad + 1.5).ceil() as i32).min(self.w as i32 - 1);
-            let min_y = ((cy - rad - 1.5).floor() as i32).max(0);
-            let max_y = ((cy + rad + 1.5).ceil() as i32).min(self.h as i32 - 1);
-            for y in min_y..=max_y {
-                let dy = y as f32 + 0.5 - cy;
-                for x in min_x..=max_x {
-                    let dx = x as f32 + 0.5 - cx;
-                    let cov = (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-                    if cov > 0.001 {
-                        self.blend_pixel(x, y, rgba.0, rgba.1, rgba.2, rgba.3 * cov);
-                    }
-                }
-            }
-        }
-
         /// Draws a crisp anti-aliased semicircular bottom U-arc centered at `(cx, cy)`.
         fn stroke_bottom_arc(
             &mut self,
@@ -347,6 +502,14 @@ pub mod render {
                     }
                 }
             }
+        }
+
+        /// Draws the Off-Grid 4-arm stencil `×` glyph (with surgical center cutout gap).
+        fn draw_stencil_x(&mut self, cx: f32, cy: f32, rgba: (f32, f32, f32, f32)) {
+            self.stroke_segment(cx - 4.2, cy - 4.2, cx - 1.3, cy - 1.3, 0.90, rgba);
+            self.stroke_segment(cx + 1.3, cy + 1.3, cx + 4.2, cy + 4.2, 0.90, rgba);
+            self.stroke_segment(cx + 4.2, cy - 4.2, cx + 1.3, cy - 1.3, 0.90, rgba);
+            self.stroke_segment(cx - 1.3, cy + 1.3, cx - 4.2, cy + 4.2, 0.90, rgba);
         }
 
         /// Draws a razor-sharp, universal anti-aliased Microphone icon centered at `(cx, cy)`.
@@ -466,6 +629,22 @@ pub mod render {
     }
 
     pub unsafe fn update_layered_hud(hwnd: HWND, pos: Option<(i32, i32)>, inp: &HudRenderInput<'_>) {
+        let p: ThemePalette = palette_for(inp.theme_id, inp.system_dark);
+        let c_bg = c32(p.bg);
+        let c_surf = c32(p.surface);
+        let c_surf2 = c32(p.surface2);
+        let c_surf3 = c32(p.surface3);
+        let c_border = c32(p.border);
+        let c_border_strong = c32(p.border_strong);
+        let c_text = c32(p.text);
+        let c_text2 = c32(p.text2);
+        let c_text3 = c32(p.text3);
+        let c_accent = c32(p.accent);
+        let c_on_accent = c32(p.on_accent);
+        let c_rec = c32(p.rec);
+        let c_ok = c32(p.ok);
+        let c_warn = c32(p.warn);
+
         let compact = matches!(inp.phase, HudPhase::Idle);
         let (sw, sh) = surface_size(compact);
         let pad = SHADOW_PAD as f32;
@@ -474,96 +653,124 @@ pub mod render {
         let x1 = (sw - SHADOW_PAD) as f32;
         let y1 = (sh - SHADOW_PAD) as f32;
         let cy = (y0 + y1) * 0.5;
-        let rad = if compact { 14.0 } else { 15.0 };
+        let ch = if compact { 8.0 } else { 10.0 };
 
         let mut canvas = Canvas::new(sw, sh);
 
-        // 1. Quiet grounded shadow
-        canvas.fill_shadow(x0, y0, x1, y1, rad, 13.0, 5.0, 0.44);
+        // 1. Crisp hard-offset Risograph print shadow (+5, +5) + light grounding
+        canvas.fill_chamfer_rect(
+            x0 + 5.0,
+            y0 + 5.0,
+            x1 + 5.0,
+            y1 + 5.0,
+            ch,
+            (0.0, 0.0, 0.0, if p.is_dark { 0.62 } else { 0.24 }),
+        );
+        canvas.fill_shadow(x0, y0, x1, y1, ch, 8.0, 3.0, if p.is_dark { 0.28 } else { 0.12 });
 
-        // 2. Flat matte obsidian surface (#111216)
+        // 2. True 45-degree chamfered hardware plate synced to active Cronista theme
         let body_hover = inp.hover == HoverZone::Body;
-        let surf = if compact && body_hover {
-            SURFACE_HOV
-        } else {
-            SURFACE
-        };
-        canvas.fill_round_rect(x0, y0, x1, y1, rad, (surf.0, surf.1, surf.2, 0.98));
+        let plate_col = if compact && body_hover { c_surf2 } else { c_surf };
+        canvas.fill_chamfer_rect(x0, y0, x1, y1, ch, rgba(plate_col, 0.99));
 
-        // 3. Crisp 1px neutral hairline border
-        let border_a = if body_hover { 0.16 } else { 0.10 };
-        canvas.stroke_round_rect(x0, y0, x1, y1, rad, 1.0, (1.0, 1.0, 1.0, border_a));
+        // 3. Subtle 1-bit Bayer 4x4 halftone stipple on the right field
+        let stipple_col = if body_hover && compact {
+            rgba(c_accent, if p.is_dark { 0.24 } else { 0.18 })
+        } else {
+            rgba(c_text3, if p.is_dark { 0.18 } else { 0.22 })
+        };
+        canvas.fill_bayer_stipple(x0, y0, x1, y1, ch, x0 + (x1 - x0) * 0.62, stipple_col);
+
+        // 4. Top industrial 45-degree diagonal hazard telemetry accent bar
+        let strip_col = match inp.phase {
+            HudPhase::Listening => c_rec,
+            HudPhase::LoadingModel | HudPhase::Transcribing => c_warn,
+            HudPhase::Done(_) => c_ok,
+            HudPhase::Error(_) => c_rec,
+            HudPhase::Idle | HudPhase::Hidden => {
+                if body_hover { c_accent } else { c_border_strong }
+            }
+        };
+        canvas.fill_hazard_strip(x0 + ch + 4.0, y0 + 2.0, x0 + ch + 40.0, y0 + 5.0, rgba(strip_col, 0.95));
+
+        // 5. Left vertical hardware spine strip (clipped inside chamfered left edge)
+        let spine_col = match inp.phase {
+            HudPhase::Listening => c_rec,
+            HudPhase::LoadingModel | HudPhase::Transcribing => c_warn,
+            HudPhase::Done(_) => c_ok,
+            HudPhase::Error(_) => c_rec,
+            HudPhase::Idle | HudPhase::Hidden => c_accent,
+        };
+        canvas.fill_rect_crisp(
+            (x0 + 1.0) as i32,
+            (y0 + ch + 1.0) as i32,
+            (x0 + 4.0) as i32,
+            (y1 - ch - 1.0) as i32,
+            rgba(spine_col, 0.98),
+        );
+
+        // 6. Crisp 1px chamfered architectural border
+        let border_col = match inp.phase {
+            HudPhase::Listening => c_rec,
+            HudPhase::Error(_) => c_rec,
+            _ if body_hover => c_accent,
+            _ => c_border_strong,
+        };
+        canvas.stroke_chamfer_rect(x0, y0, x1, y1, ch, 1.0, rgba(border_col, 0.96));
 
         if compact {
-            // Left: generous 36x36 tactile Microphone button (universally intuitive!)
-            let mic_cx = x0 + 27.0;
-            let mic_bg = if body_hover { ACCENT } else { BTN_BG };
-            canvas.fill_round_rect(
-                mic_cx - 18.0,
-                cy - 18.0,
-                mic_cx + 18.0,
-                cy + 18.0,
-                10.0,
-                (mic_bg.0, mic_bg.1, mic_bg.2, 1.0),
+            // Left: crisp chamfered 34x34 hardware Microphone key
+            let mic_cx = x0 + 30.0;
+            let mic_bg = if body_hover { c_accent } else { c_bg };
+            canvas.fill_chamfer_rect(
+                mic_cx - 17.0,
+                cy - 17.0,
+                mic_cx + 17.0,
+                cy + 17.0,
+                4.0,
+                rgba(mic_bg, 1.0),
             );
-            if !body_hover {
-                canvas.stroke_round_rect(
-                    mic_cx - 18.0,
-                    cy - 18.0,
-                    mic_cx + 18.0,
-                    cy + 18.0,
-                    10.0,
-                    1.0,
-                    (1.0, 1.0, 1.0, 0.08),
-                );
-            }
+            canvas.stroke_chamfer_rect(
+                mic_cx - 17.0,
+                cy - 17.0,
+                mic_cx + 17.0,
+                cy + 17.0,
+                4.0,
+                1.0,
+                rgba(if body_hover { c_accent } else { c_border_strong }, 1.0),
+            );
             let mic_fg = if body_hover {
-                (1.0, 1.0, 1.0, 1.0)
+                rgba(c_on_accent, 1.0)
             } else {
-                (TEXT_PRIMARY.0, TEXT_PRIMARY.1, TEXT_PRIMARY.2, 0.95)
+                rgba(c_text, 0.96)
             };
             canvas.draw_mic_icon(mic_cx, cy, mic_fg);
 
-            // Crisp label ("Dictar" / "Dictate")
-            let lbl = if inp.lang_es { "Dictar" } else { "Dictate" };
+            // Uppercase architectural label ("DICTAR" / "DICTATE")
+            let lbl = if inp.lang_es { "DICTAR" } else { "DICTATE" };
             draw_aa_text(
                 &mut canvas,
                 RECT {
-                    left: (x0 + 56.0) as i32,
-                    top: y0 as i32,
-                    right: (x0 + 122.0) as i32,
+                    left: (x0 + 57.0) as i32,
+                    top: (y0 + 1.0) as i32,
+                    right: (x0 + 124.0) as i32,
                     bottom: y1 as i32,
                 },
                 lbl,
-                15,
-                600,
-                TEXT_PRIMARY,
+                13,
+                700,
+                c_text,
                 1.0,
                 false,
             );
 
-            // Clean recessed keycap chip for hotkey
-            let hk_x0 = x0 + 120.0;
+            // Recessed architectural hotkey keycap
+            let hk_x0 = x0 + 122.0;
             let hk_x1 = x1 - 80.0;
-            let hk_y0 = y0 + 13.0;
+            let hk_y0 = y0 + 14.0;
             let hk_y1 = y1 - 13.0;
-            canvas.fill_round_rect(
-                hk_x0,
-                hk_y0,
-                hk_x1,
-                hk_y1,
-                7.0,
-                (CHIP_BG.0, CHIP_BG.1, CHIP_BG.2, 1.0),
-            );
-            canvas.stroke_round_rect(
-                hk_x0,
-                hk_y0,
-                hk_x1,
-                hk_y1,
-                7.0,
-                1.0,
-                (1.0, 1.0, 1.0, 0.08),
-            );
+            canvas.fill_round_rect(hk_x0, hk_y0, hk_x1, hk_y1, 2.0, rgba(c_bg, 1.0));
+            canvas.stroke_round_rect(hk_x0, hk_y0, hk_x1, hk_y1, 2.0, 1.0, rgba(c_border_strong, 0.92));
             draw_aa_text(
                 &mut canvas,
                 RECT {
@@ -573,147 +780,200 @@ pub mod render {
                     bottom: hk_y1 as i32,
                 },
                 inp.hotkey_label,
-                12,
-                500,
-                TEXT_MUTED,
+                11,
+                600,
+                c_text2,
                 1.0,
                 true,
             );
 
-            // Subtle 1px vertical divider
+            // Crisp 1px vertical hairline divider
             let div_x = x1 - 72.0;
-            canvas.stroke_segment(div_x, y0 + 14.0, div_x, y1 - 14.0, 0.45, (1.0, 1.0, 1.0, 0.08));
+            canvas.stroke_segment(div_x, y0 + 13.0, div_x, y1 - 13.0, 0.5, rgba(c_border, 1.0));
 
-            // Spacious borderless hover controls: [↗ Open app] and [× Hide]
+            // Crisp square hover controls: [↗ Open app] and [× Hide]
             let open_cx = x1 - 56.0;
             let open_hov = inp.hover == HoverZone::OpenApp;
             if open_hov {
                 canvas.fill_round_rect(
-                    open_cx - 14.0,
-                    cy - 14.0,
-                    open_cx + 14.0,
-                    cy + 14.0,
-                    8.0,
-                    (ICON_HOV_BG.0, ICON_HOV_BG.1, ICON_HOV_BG.2, 1.0),
+                    open_cx - 13.0,
+                    cy - 13.0,
+                    open_cx + 13.0,
+                    cy + 13.0,
+                    2.0,
+                    rgba(c_surf3, 1.0),
+                );
+                canvas.stroke_round_rect(
+                    open_cx - 13.0,
+                    cy - 13.0,
+                    open_cx + 13.0,
+                    cy + 13.0,
+                    2.0,
+                    1.0,
+                    rgba(c_border_strong, 1.0),
                 );
             }
-            let ic_open = if open_hov {
-                (TEXT_PRIMARY.0, TEXT_PRIMARY.1, TEXT_PRIMARY.2, 0.96)
-            } else {
-                (TEXT_DIM.0, TEXT_DIM.1, TEXT_DIM.2, 0.95)
-            };
-            canvas.stroke_segment(open_cx - 4.0, cy + 4.0, open_cx + 4.0, cy - 4.0, 0.80, ic_open);
-            canvas.stroke_segment(open_cx - 0.8, cy - 4.0, open_cx + 4.0, cy - 4.0, 0.80, ic_open);
-            canvas.stroke_segment(open_cx + 4.0, cy - 4.0, open_cx + 4.0, cy + 0.8, 0.80, ic_open);
+            let ic_open = if open_hov { rgba(c_text, 1.0) } else { rgba(c_text3, 0.96) };
+            canvas.stroke_segment(open_cx - 4.0, cy + 4.0, open_cx + 4.0, cy - 4.0, 0.85, ic_open);
+            canvas.stroke_segment(open_cx - 0.8, cy - 4.0, open_cx + 4.0, cy - 4.0, 0.85, ic_open);
+            canvas.stroke_segment(open_cx + 4.0, cy - 4.0, open_cx + 4.0, cy + 0.8, 0.85, ic_open);
 
             let close_cx = x1 - 23.0;
             let close_hov = inp.hover == HoverZone::CloseOrCancel;
-            if close_hov {
-                canvas.fill_round_rect(
-                    close_cx - 14.0,
-                    cy - 14.0,
-                    close_cx + 14.0,
-                    cy + 14.0,
-                    8.0,
-                    (ICON_HOV_BG.0, ICON_HOV_BG.1, ICON_HOV_BG.2, 1.0),
-                );
-            }
-            let ic_close = if close_hov {
-                (TEXT_PRIMARY.0, TEXT_PRIMARY.1, TEXT_PRIMARY.2, 0.96)
-            } else {
-                (TEXT_DIM.0, TEXT_DIM.1, TEXT_DIM.2, 0.95)
-            };
-            canvas.stroke_segment(close_cx - 4.0, cy - 4.0, close_cx + 4.0, cy + 4.0, 0.80, ic_close);
-            canvas.stroke_segment(close_cx + 4.0, cy - 4.0, close_cx - 4.0, cy + 4.0, 0.80, ic_close);
+            canvas.fill_chamfer_rect(
+                close_cx - 13.0,
+                cy - 13.0,
+                close_cx + 13.0,
+                cy + 13.0,
+                3.0,
+                rgba(if close_hov { c_rec } else { c_bg }, 1.0),
+            );
+            canvas.stroke_chamfer_rect(
+                close_cx - 13.0,
+                cy - 13.0,
+                close_cx + 13.0,
+                cy + 13.0,
+                3.0,
+                1.0,
+                rgba(if close_hov { c_rec } else { c_border_strong }, 1.0),
+            );
+            let ic_close = if close_hov { (1.0, 1.0, 1.0, 1.0) } else { rgba(c_text2, 0.96) };
+            canvas.draw_stencil_x(close_cx, cy, ic_close);
         } else {
-            // Active Expanded Bar (508x66): unmistakable tactile Stop button + live bars + roomy text
-            let btn_cx = x0 + 32.0;
+            // Active Expanded Bar (516x66): chamfered Stop/Status button + 1-bit pixel matrix bars
+            let btn_cx = x0 + 34.0;
             match inp.phase {
                 HudPhase::Listening => {
-                    canvas.fill_round_rect(
-                        btn_cx - 19.0,
-                        cy - 19.0,
-                        btn_cx + 19.0,
-                        cy + 19.0,
-                        11.0,
-                        (ACCENT.0, ACCENT.1, ACCENT.2, 1.0),
+                    canvas.fill_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        rgba(c_rec, 1.0),
                     );
-                    // Crisp white Stop square inside
-                    canvas.fill_round_rect(
-                        btn_cx - 5.5,
-                        cy - 5.5,
-                        btn_cx + 5.5,
-                        cy + 5.5,
-                        2.5,
+                    // Razor-sharp square Stop glyph
+                    canvas.fill_rect_crisp(
+                        (btn_cx - 5.5) as i32,
+                        (cy - 5.5) as i32,
+                        (btn_cx + 6.5) as i32,
+                        (cy + 6.5) as i32,
                         (1.0, 1.0, 1.0, 0.98),
                     );
                 }
                 HudPhase::LoadingModel | HudPhase::Transcribing => {
-                    canvas.fill_round_rect(
-                        btn_cx - 19.0,
-                        cy - 19.0,
-                        btn_cx + 19.0,
-                        cy + 19.0,
-                        11.0,
-                        (BTN_BG.0, BTN_BG.1, BTN_BG.2, 1.0),
+                    canvas.fill_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        rgba(c_bg, 1.0),
                     );
-                    let pulse = (inp.tick as f32 * 0.22).sin() * 0.5 + 0.5;
-                    canvas.fill_disc(
-                        btn_cx,
-                        cy,
-                        5.0,
-                        (WARN_AMBER.0, WARN_AMBER.1, WARN_AMBER.2, 0.55 + pulse * 0.45),
+                    canvas.stroke_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        1.0,
+                        rgba(c_warn, 0.85),
                     );
+                    // Animated 3x3 1-bit pixel loader matrix
+                    let phase_idx = ((inp.tick / 3) % 9) as i32;
+                    for gy in 0..3 {
+                        for gx in 0..3 {
+                            let idx = gy * 3 + gx;
+                            let dist = ((idx - phase_idx).rem_euclid(9)) as f32;
+                            let a = if dist < 2.5 { 1.0 } else if dist < 4.5 { 0.45 } else { 0.16 };
+                            let px = (btn_cx - 7.0) as i32 + gx * 5;
+                            let py = (cy - 7.0) as i32 + gy * 5;
+                            canvas.fill_rect_crisp(px, py, px + 3, py + 3, rgba(c_warn, a));
+                        }
+                    }
                 }
                 HudPhase::Done(_) => {
-                    canvas.fill_round_rect(
-                        btn_cx - 19.0,
-                        cy - 19.0,
-                        btn_cx + 19.0,
-                        cy + 19.0,
-                        11.0,
-                        (OK_BG.0, OK_BG.1, OK_BG.2, 1.0),
+                    canvas.fill_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        rgba(c_bg, 1.0),
                     );
-                    let ok_rgba = (OK_GREEN.0, OK_GREEN.1, OK_GREEN.2, 1.0);
-                    canvas.stroke_segment(btn_cx - 5.5, cy + 0.5, btn_cx - 1.2, cy + 4.8, 1.05, ok_rgba);
-                    canvas.stroke_segment(btn_cx - 1.2, cy + 4.8, btn_cx + 6.0, cy - 4.2, 1.05, ok_rgba);
+                    canvas.stroke_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        1.0,
+                        rgba(c_ok, 0.95),
+                    );
+                    let ok_rgba = rgba(c_ok, 1.0);
+                    canvas.stroke_segment(btn_cx - 5.5, cy + 0.5, btn_cx - 1.2, cy + 4.8, 1.1, ok_rgba);
+                    canvas.stroke_segment(btn_cx - 1.2, cy + 4.8, btn_cx + 6.0, cy - 4.2, 1.1, ok_rgba);
                 }
                 HudPhase::Error(_) => {
-                    canvas.fill_round_rect(
-                        btn_cx - 19.0,
-                        cy - 19.0,
-                        btn_cx + 19.0,
-                        cy + 19.0,
-                        11.0,
-                        (BTN_BG.0, BTN_BG.1, BTN_BG.2, 1.0),
+                    canvas.fill_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        rgba(c_bg, 1.0),
                     );
-                    let err_rgba = (ACCENT.0, ACCENT.1, ACCENT.2, 1.0);
+                    canvas.stroke_chamfer_rect(
+                        btn_cx - 18.0,
+                        cy - 18.0,
+                        btn_cx + 18.0,
+                        cy + 18.0,
+                        4.0,
+                        1.0,
+                        rgba(c_rec, 0.95),
+                    );
+                    let err_rgba = rgba(c_rec, 1.0);
                     canvas.stroke_segment(btn_cx, cy - 6.0, btn_cx, cy + 1.5, 1.1, err_rgba);
-                    canvas.fill_disc(btn_cx, cy + 5.5, 1.4, err_rgba);
+                    canvas.fill_rect_crisp(
+                        (btn_cx - 1.5) as i32,
+                        (cy + 4.0) as i32,
+                        (btn_cx + 2.0) as i32,
+                        (cy + 7.5) as i32,
+                        err_rgba,
+                    );
                 }
                 HudPhase::Idle | HudPhase::Hidden => {}
             }
 
-            let mut text_left = (x0 + 64.0) as i32;
+            // 1-Bit Pixel-Block Spectral Matrix (7x7 crisp square pixels reacting live to mic!)
+            let mut text_left = (x0 + 66.0) as i32;
             if matches!(inp.phase, HudPhase::Listening) {
+                let rows = 7i32;
+                let pitch_x = 6;
+                let pitch_y = 4;
+                let ox = (x0 + 62.0) as i32;
+                let oy = (cy - (rows as f32 * pitch_y as f32) * 0.5) as i32;
                 for (i, &b) in inp.bars.iter().enumerate() {
-                    let bx = x0 + 62.0 + i as f32 * 5.5;
-                    let bh = (5.0 + b * 22.0).clamp(5.0, 27.0);
-                    canvas.fill_round_rect(
-                        bx,
-                        cy - bh * 0.5,
-                        bx + 2.5,
-                        cy + bh * 0.5,
-                        1.25,
-                        (TEXT_PRIMARY.0, TEXT_PRIMARY.1, TEXT_PRIMARY.2, 0.42 + b * 0.54),
-                    );
+                    let amp = (0.18 + b * 0.95).clamp(0.15, 1.0);
+                    for r in 0..rows {
+                        let dist_c = ((r as f32 - 3.0).abs()) / 3.0;
+                        let px = ox + i as i32 * pitch_x;
+                        let py = oy + r * pitch_y;
+                        let strength = ((amp - dist_c * 0.85) * 1.55).clamp(0.0, 1.0);
+                        if strength > BAYER4[(r as usize) & 3][i & 3] + 0.04 {
+                            let col = if dist_c < 0.35 { c_rec } else { c_text };
+                            canvas.fill_rect_crisp(px, py, px + 3, py + 3, rgba(col, 0.95));
+                        } else {
+                            canvas.fill_rect_crisp(px + 1, py + 1, px + 2, py + 2, rgba(c_border_strong, 0.45));
+                        }
+                    }
                 }
-                text_left = (x0 + 110.0) as i32;
+                text_left = (x0 + 114.0) as i32;
             }
 
             let show_cancel = matches!(inp.phase, HudPhase::Listening | HudPhase::LoadingModel);
             let text_right = if show_cancel {
-                (x1 - 86.0) as i32
+                (x1 - 88.0) as i32
             } else {
                 (x1 - 20.0) as i32
             };
@@ -721,9 +981,9 @@ pub mod render {
             let (sub_txt, main_txt, main_col) = match inp.phase {
                 HudPhase::LoadingModel => (
                     if inp.lang_es {
-                        "Cargando modelo de voz…"
+                        "CARGANDO MODELO // LOCAL"
                     } else {
-                        "Loading speech model…"
+                        "LOADING MODEL // LOCAL"
                     }
                     .to_string(),
                     if inp.lang_es {
@@ -731,19 +991,19 @@ pub mod render {
                     } else {
                         "Wait a second before speaking".to_string()
                     },
-                    TEXT_MUTED,
+                    c_text2,
                 ),
                 HudPhase::Listening => {
                     let sub = if inp.lang_es {
                         if inp.push_to_talk {
-                            format!("Escuchando · Soltá {} para escribir", inp.hotkey_label)
+                            format!("REC // SOLTÁ {} PARA ESCRIBIR", inp.hotkey_label.to_uppercase())
                         } else {
-                            format!("Escuchando · Clic en ■ o {} para escribir", inp.hotkey_label)
+                            format!("REC // CLIC EN ■ O {} PARA ESCRIBIR", inp.hotkey_label.to_uppercase())
                         }
                     } else if inp.push_to_talk {
-                        format!("Listening · Release {} to type", inp.hotkey_label)
+                        format!("REC // RELEASE {} TO TYPE", inp.hotkey_label.to_uppercase())
                     } else {
-                        format!("Listening · Click ■ or {} to type", inp.hotkey_label)
+                        format!("REC // CLICK ■ OR {} TO TYPE", inp.hotkey_label.to_uppercase())
                     };
                     if inp.preview.is_empty() {
                         (
@@ -753,7 +1013,7 @@ pub mod render {
                             } else {
                                 "Speak now…".to_string()
                             },
-                            TEXT_MUTED,
+                            c_text2,
                         )
                     } else {
                         let chars: Vec<char> = inp.preview.chars().collect();
@@ -763,14 +1023,14 @@ pub mod render {
                         } else {
                             inp.preview.to_string()
                         };
-                        (sub, shown, TEXT_PRIMARY)
+                        (sub, shown, c_text)
                     }
                 }
                 HudPhase::Transcribing => (
                     if inp.lang_es {
-                        "Transcribiendo"
+                        "PROCESANDO // OFF-GRID"
                     } else {
-                        "Transcribing"
+                        "TRANSCRIBING // OFF-GRID"
                     }
                     .to_string(),
                     if inp.lang_es {
@@ -778,10 +1038,10 @@ pub mod render {
                     } else {
                         "Typing at cursor…".to_string()
                     },
-                    TEXT_PRIMARY,
+                    c_text,
                 ),
                 HudPhase::Done(msg) => (
-                    msg.clone(),
+                    msg.to_uppercase(),
                     if inp.preview.is_empty() {
                         String::new()
                     } else {
@@ -793,14 +1053,14 @@ pub mod render {
                             inp.preview.to_string()
                         }
                     },
-                    TEXT_PRIMARY,
+                    c_text,
                 ),
                 HudPhase::Error(msg) => (
-                    if inp.lang_es { "Aviso" } else { "Notice" }.to_string(),
+                    if inp.lang_es { "AVISO // SISTEMA" } else { "NOTICE // SYSTEM" }.to_string(),
                     msg.clone(),
-                    TEXT_PRIMARY,
+                    c_text,
                 ),
-                HudPhase::Idle | HudPhase::Hidden => (String::new(), String::new(), TEXT_PRIMARY),
+                HudPhase::Idle | HudPhase::Hidden => (String::new(), String::new(), c_text),
             };
 
             if main_txt.is_empty() {
@@ -813,9 +1073,9 @@ pub mod render {
                         bottom: y1 as i32,
                     },
                     &sub_txt,
-                    15,
-                    500,
-                    TEXT_PRIMARY,
+                    14,
+                    600,
+                    c_text,
                     1.0,
                     false,
                 );
@@ -824,14 +1084,14 @@ pub mod render {
                     &mut canvas,
                     RECT {
                         left: text_left,
-                        top: (y0 + 11.0) as i32,
+                        top: (y0 + 12.0) as i32,
                         right: text_right,
                         bottom: (y0 + 28.0) as i32,
                     },
                     &sub_txt,
-                    11,
-                    500,
-                    TEXT_DIM,
+                    10,
+                    700,
+                    c_text3,
                     1.0,
                     false,
                 );
@@ -839,9 +1099,9 @@ pub mod render {
                     &mut canvas,
                     RECT {
                         left: text_left,
-                        top: (y0 + 29.0) as i32,
+                        top: (y0 + 30.0) as i32,
                         right: text_right,
-                        bottom: (y1 - 9.0) as i32,
+                        bottom: (y1 - 8.0) as i32,
                     },
                     &main_txt,
                     15,
@@ -857,23 +1117,8 @@ pub mod render {
                 let esc_x1 = x1 - 45.0;
                 let esc_y0 = cy - 11.0;
                 let esc_y1 = cy + 11.0;
-                canvas.fill_round_rect(
-                    esc_x0,
-                    esc_y0,
-                    esc_x1,
-                    esc_y1,
-                    6.0,
-                    (CHIP_BG.0, CHIP_BG.1, CHIP_BG.2, 1.0),
-                );
-                canvas.stroke_round_rect(
-                    esc_x0,
-                    esc_y0,
-                    esc_x1,
-                    esc_y1,
-                    6.0,
-                    1.0,
-                    (1.0, 1.0, 1.0, 0.08),
-                );
+                canvas.fill_round_rect(esc_x0, esc_y0, esc_x1, esc_y1, 2.0, rgba(c_bg, 1.0));
+                canvas.stroke_round_rect(esc_x0, esc_y0, esc_x1, esc_y1, 2.0, 1.0, rgba(c_border_strong, 0.92));
                 draw_aa_text(
                     &mut canvas,
                     RECT {
@@ -882,33 +1127,35 @@ pub mod render {
                         right: esc_x1 as i32,
                         bottom: esc_y1 as i32,
                     },
-                    "Esc",
-                    11,
-                    500,
-                    TEXT_DIM,
+                    "ESC",
+                    10,
+                    700,
+                    c_text2,
                     1.0,
                     true,
                 );
 
                 let close_cx = x1 - 25.0;
                 let close_hov = inp.hover == HoverZone::CloseOrCancel;
-                if close_hov {
-                    canvas.fill_round_rect(
-                        close_cx - 14.0,
-                        cy - 14.0,
-                        close_cx + 14.0,
-                        cy + 14.0,
-                        8.0,
-                        (ICON_HOV_BG.0, ICON_HOV_BG.1, ICON_HOV_BG.2, 1.0),
-                    );
-                }
-                let ic = if close_hov {
-                    (TEXT_PRIMARY.0, TEXT_PRIMARY.1, TEXT_PRIMARY.2, 0.96)
-                } else {
-                    (TEXT_DIM.0, TEXT_DIM.1, TEXT_DIM.2, 0.95)
-                };
-                canvas.stroke_segment(close_cx - 4.0, cy - 4.0, close_cx + 4.0, cy + 4.0, 0.85, ic);
-                canvas.stroke_segment(close_cx + 4.0, cy - 4.0, close_cx - 4.0, cy + 4.0, 0.85, ic);
+                canvas.fill_chamfer_rect(
+                    close_cx - 13.0,
+                    cy - 13.0,
+                    close_cx + 13.0,
+                    cy + 13.0,
+                    3.0,
+                    rgba(if close_hov { c_rec } else { c_bg }, 1.0),
+                );
+                canvas.stroke_chamfer_rect(
+                    close_cx - 13.0,
+                    cy - 13.0,
+                    close_cx + 13.0,
+                    cy + 13.0,
+                    3.0,
+                    1.0,
+                    rgba(if close_hov { c_rec } else { c_border_strong }, 1.0),
+                );
+                let ic = if close_hov { (1.0, 1.0, 1.0, 1.0) } else { rgba(c_text2, 0.96) };
+                canvas.draw_stencil_x(close_cx, cy, ic);
             }
         }
 

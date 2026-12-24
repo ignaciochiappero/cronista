@@ -257,21 +257,41 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_filled(pt(0.50, 0.68), (s * 0.055).max(1.0), color);
         }
         Icon::WinMinimize => {
-            painter.line_segment([pt(0.14, 0.52), pt(0.86, 0.52)], stroke);
+            // Crisp technical bar with micro end-ticks
+            let heavy = Stroke::new((s * 0.125).clamp(1.6, 2.2), color);
+            painter.line_segment([pt(0.18, 0.62), pt(0.82, 0.62)], heavy);
+            painter.line_segment([pt(0.18, 0.50), pt(0.18, 0.66)], stroke);
+            painter.line_segment([pt(0.82, 0.50), pt(0.82, 0.66)], stroke);
         }
         Icon::WinMaximize => {
+            // Crisp architectural viewport frame with solid top title strip
             let r = Rect::from_min_max(pt(0.16, 0.16), pt(0.84, 0.84));
-            painter.rect_stroke(r, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(r, CornerRadius::ZERO, stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(
+                Rect::from_min_max(pt(0.16, 0.16), pt(0.84, 0.32)),
+                CornerRadius::ZERO,
+                color,
+            );
         }
         Icon::WinRestore => {
-            let front = Rect::from_min_max(pt(0.14, 0.30), pt(0.72, 0.86));
-            painter.rect_stroke(front, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
-            let back = vec![pt(0.30, 0.30), pt(0.30, 0.14), pt(0.86, 0.14), pt(0.86, 0.72), pt(0.72, 0.72)];
+            // Sharp architectural stacked frames (0px radius)
+            let front = Rect::from_min_max(pt(0.14, 0.30), pt(0.70, 0.86));
+            painter.rect_stroke(front, CornerRadius::ZERO, stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(
+                Rect::from_min_max(pt(0.14, 0.30), pt(0.70, 0.42)),
+                CornerRadius::ZERO,
+                color,
+            );
+            let back = vec![pt(0.32, 0.30), pt(0.32, 0.14), pt(0.86, 0.14), pt(0.86, 0.70), pt(0.70, 0.70)];
             painter.add(Shape::line(back, stroke));
         }
         Icon::WinClose => {
-            painter.line_segment([pt(0.18, 0.18), pt(0.82, 0.82)], stroke);
-            painter.line_segment([pt(0.82, 0.18), pt(0.18, 0.82)], stroke);
+            // Off-Grid architectural 4-arm stencil `×` with surgical center cutout gap
+            let heavy = Stroke::new((s * 0.12).clamp(1.5, 2.1), color);
+            painter.line_segment([pt(0.18, 0.18), pt(0.41, 0.41)], heavy);
+            painter.line_segment([pt(0.59, 0.59), pt(0.82, 0.82)], heavy);
+            painter.line_segment([pt(0.82, 0.18), pt(0.59, 0.41)], heavy);
+            painter.line_segment([pt(0.41, 0.59), pt(0.18, 0.82)], heavy);
         }
         Icon::Download => {
             painter.line_segment([pt(0.50, 0.20), pt(0.50, 0.64)], stroke);

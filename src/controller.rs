@@ -716,6 +716,12 @@ impl AppController {
         }
     }
 
+    pub fn set_dictation_hud_theme(&self, theme_id: &str, system_dark: bool) {
+        if let Some(host) = self.dictation.lock().unwrap().as_ref() {
+            host.set_hud_theme(theme_id, system_dark);
+        }
+    }
+
     pub fn set_dictation_floating_pill(&self, pinned: bool) {
         if let Some(host) = self.dictation.lock().unwrap().as_ref() {
             host.set_pinned_hud(pinned);
