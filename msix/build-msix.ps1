@@ -26,7 +26,7 @@ param(
 
     [string]$Publisher = "CN=DEE870D0-8BAD-4976-A381-11C73D0B2022",
 
-    [string]$Version = "1.3.0.0",
+    [string]$Version = "1.5.0.0",
 
     [Parameter(Mandatory = $true)]
     [string]$FfmpegExe,

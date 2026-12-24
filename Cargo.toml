@@ -1,6 +1,6 @@
 [package]
 name = "cronista"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 license = "MIT AND Apache-2.0"
 description = "Lightweight screen & audio recorder with local, live speech-to-text (Spanish and English)"

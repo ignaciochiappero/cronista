@@ -10,7 +10,7 @@
 # into ~/.local/share/cronista; this package installs neither.
 
 pkgname=cronista
-pkgver=1.4.0
+pkgver=1.5.0
 pkgrel=1
 pkgdesc='Offline transcription, subtitles and system-wide voice dictation'
 arch=('x86_64')
