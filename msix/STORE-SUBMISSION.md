@@ -35,7 +35,7 @@ First, build a locally test-signed MSIX to sideload and run the **Windows App Ce
 
 Then:
 1. Trust the temporary `msix\out\dev-test.pfx` certificate under `CurrentUser\TrustedPeople` (local testing only).
-2. Double-click `msix\out\Cronista_1.5.0.0_x64.msix` to install and verify recording, audio-only mode, file transcription, export, and Play work cleanly even with `ffmpeg` removed from `PATH`.
+2. Double-click `msix\out\Cronista_1.6.0.0_x64.msix` to install and verify recording, audio-only mode, file transcription, export, and Play work cleanly even with `ffmpeg` removed from `PATH`.
 3. Open **Windows App Cert Kit** → **Validate a Windows App** → select **Cronista** and confirm all tests pass.
 
 ---
@@ -52,7 +52,7 @@ Rebuild **without `-TestSign`** so Microsoft applies its official Store signatur
   -FfmpegLicense "C:\tools\ffmpeg-lgpl\LICENSE.txt"
 ```
 
-Upload `msix\out\Cronista_1.5.0.0_x64.msix` in Partner Center under **Packages**.
+Upload `msix\out\Cronista_1.6.0.0_x64.msix` in Partner Center under **Packages**.
 
 ---
 
@@ -75,6 +75,6 @@ The field takes at most 500 characters; this text has 423.
 ### Notes for Certification Reviewers
 
 > - No account or login is required.
-> - Both the LGPL `ffmpeg.exe` binary and `onnxruntime.dll` are bundled inside the MSIX package.
-> - To transcribe speech, click the one-time speech-model download prompt on first launch; Cronista downloads NVIDIA Parakeet TDT 0.6B v3 (int8 ONNX, ~640 MB) over HTTPS from a pinned Hugging Face commit with mandatory SHA-256 verification. Recording video/audio also works offline without downloading the model.
+> - The LGPL `ffmpeg.exe` binary, `onnxruntime.dll`, and the instant pure-Rust **TinyASR** speech weights (`models\tinyasr\`, ~36 MB, Apache-2.0) are all bundled inside the MSIX package — live recording, file transcription, subtitles, and voice dictation work 100% offline immediately on first launch with zero downloads.
+> - Optional larger ONNX models (**Standard**: NVIDIA Parakeet TDT 0.6B v3 ~650 MB; **High**: NVIDIA Canary 1B v2 ~1 GB) can be downloaded on demand over HTTPS with mandatory SHA-256 verification.
 > - Cronista collects zero telemetry, zero analytics, and transmits no recordings or transcripts over the network.
