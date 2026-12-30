@@ -139,7 +139,7 @@ pub enum DictationEvent {
 /// RAII lease on `LazyModelManager` so `release_parakeet` always runs even on early exit.
 struct ModelLease {
     mgr: Arc<LazyModelManager>,
-    model: Arc<crate::engine::stt::ParakeetModel>,
+    model: Arc<dyn SpeechModel>,
 }
 
 impl Drop for ModelLease {
@@ -171,8 +171,9 @@ fn prefers_canary(canary_installed: bool, padded_len: usize) -> bool {
 /// fallback. Consumes `lease` so Parakeet is released before Canary loads.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn final_pass(lease: ModelLease, padded: &[f32], lang_es: bool) -> Result<String, String> {
+    let want_canary = lease.mgr.preferred_tier() == "high";
     let canary_installed =
-        crate::downloads::missing(&canary_model_dir(), &canary_files()).is_empty();
+        want_canary && crate::downloads::missing(&canary_model_dir(), &canary_files()).is_empty();
     if prefers_canary(canary_installed, padded.len()) {
         let mgr = Arc::clone(&lease.mgr);
         drop(lease);

@@ -11,6 +11,7 @@ pub mod preview;
 pub mod recorders;
 pub mod session;
 pub mod stt;
+pub mod tinyasr_model;
 pub mod transcript;
 pub mod video_encoder;
 pub mod voice_activity;

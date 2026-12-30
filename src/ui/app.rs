@@ -1011,7 +1011,7 @@ impl CronistaApp {
                         }
 
                         let mut clicked_id = None;
-                        for (item_idx, item) in self.items.iter().enumerate() {
+                        for item in &self.items {
                             let selected = self.selected_id.as_deref() == Some(item.id.as_str());
                             let is_dictation = item.kind == "dictation";
                             let is_audio_only = item.kind == "audio_recording" || item.kind == "audio";
@@ -1055,25 +1055,14 @@ impl CronistaApp {
                                         );
                                         ui.add_space(4.0);
                                         ui.vertical(|ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                    ui.label(
-                                                        RichText::new(format!("{:02}", item_idx + 1))
-                                                            .font(semibold(10.0))
-                                                            .color(if selected { p.accent_text } else { p.text3 }),
-                                                    );
-                                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&item.title)
-                                                                    .font(semibold(13.0))
-                                                                    .color(p.text),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                    });
-                                                });
-                                            });
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&item.title)
+                                                        .font(semibold(13.0))
+                                                        .color(p.text),
+                                                )
+                                                .truncate(),
+                                            );
                                             ui.add_space(2.0);
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 5.0;
@@ -1362,7 +1351,7 @@ impl CronistaApp {
                                                         )
                                                         .clicked()
                                                         {
-                                                            self.ctrl.download_parakeet_and_runtime();
+                                                            self.ctrl.download_tinyasr();
                                                         }
                                                         ui.add_space(8.0);
                                                         ui.with_layout(
@@ -2095,8 +2084,22 @@ impl CronistaApp {
                                 }
                             });
 
-                            let downloading =
+                            let downloading_canary =
                                 matches!(self.canary_state, CanaryState::Downloading { .. });
+                            let downloading_base =
+                                matches!(self.model_status, ModelStatus::Downloading { .. });
+                            let downloading_any = downloading_canary || downloading_base;
+
+                            let fast_text = if self.ctrl.is_tinyasr_ready() {
+                                s.fast.to_string()
+                            } else {
+                                s.fast_download.to_string()
+                            };
+                            let std_text = if self.ctrl.is_parakeet_ready() {
+                                s.standard.to_string()
+                            } else {
+                                s.standard_download.to_string()
+                            };
                             let high_text = match &self.canary_state {
                                 CanaryState::Downloading { done, total, .. } => {
                                     let pct = if *total > 0 {
@@ -2114,8 +2117,8 @@ impl CronistaApp {
                                 ui.label(RichText::new(s.transcription).size(12.0).color(p.text3));
                                 Frame::new()
                                     .fill(p.surface2)
-                                    .stroke(Stroke::new(1.0_f32, p.border))
-                                    .corner_radius(CornerRadius::same(8))
+                                    .stroke(Stroke::new(1.0_f32, p.border_strong))
+                                    .corner_radius(CornerRadius::same(2))
                                     .inner_margin(Margin::same(2))
                                     .show(ui, |ui| {
                                         // 24 + 2 x 2 margin + 2 x 1 stroke = CONTROL_H
@@ -2123,68 +2126,48 @@ impl CronistaApp {
                                         ui.spacing_mut().button_padding.y = 3.0;
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 2.0;
-                                            let std_active =
-                                                self.transcription != "high" && !downloading;
-                                            if ui
-                                                .add_enabled(
-                                                    !busy,
-                                                    egui::Button::new(
-                                                        RichText::new(s.standard)
-                                                            .font(semibold(12.0))
-                                                            .color(if std_active {
-                                                                p.text
-                                                            } else {
-                                                                p.text3
-                                                            }),
+
+                                            let tiers: [(&str, &str, bool); 3] = [
+                                                ("fast", &fast_text, self.transcription == "fast" && !downloading_canary),
+                                                ("standard", &std_text, self.transcription == "standard" && !downloading_canary),
+                                                ("high", &high_text, self.transcription == "high" || downloading_canary),
+                                            ];
+                                            for (tier_id, tier_label, is_active) in tiers {
+                                                if ui
+                                                    .add_enabled(
+                                                        !busy && !downloading_any,
+                                                        egui::Button::new(
+                                                            RichText::new(tier_label)
+                                                                .font(semibold(11.5))
+                                                                .color(if is_active {
+                                                                    p.text
+                                                                } else {
+                                                                    p.text3
+                                                                }),
+                                                        )
+                                                        .fill(if is_active {
+                                                            p.surface3
+                                                        } else {
+                                                            Color32::TRANSPARENT
+                                                        })
+                                                        .stroke(if is_active {
+                                                            Stroke::new(1.0_f32, p.accent.gamma_multiply(0.65))
+                                                        } else {
+                                                            Stroke::NONE
+                                                        })
+                                                        .corner_radius(CornerRadius::same(2))
+                                                        .min_size(vec2(0.0, 24.0)),
                                                     )
-                                                    .fill(if std_active {
-                                                        p.surface3
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    })
-                                                    .stroke(Stroke::NONE)
-                                                    .corner_radius(CornerRadius::same(6))
-                                                    .min_size(vec2(0.0, 24.0)),
-                                                )
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                if let Ok(tr) = self.ctrl.set_transcription("standard")
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .clicked()
                                                 {
-                                                    self.transcription = tr;
-                                                }
-                                            }
-    
-                                            let high_active =
-                                                self.transcription == "high" || downloading;
-                                            if ui
-                                                .add_enabled(
-                                                    !busy && !downloading,
-                                                    egui::Button::new(
-                                                        RichText::new(high_text)
-                                                            .font(semibold(12.0))
-                                                            .color(if high_active {
-                                                                p.text
-                                                            } else {
-                                                                p.text3
-                                                            }),
-                                                    )
-                                                    .fill(if high_active {
-                                                        p.surface3
-                                                    } else {
-                                                        Color32::TRANSPARENT
-                                                    })
-                                                    .stroke(Stroke::NONE)
-                                                    .corner_radius(CornerRadius::same(6))
-                                                    .min_size(vec2(0.0, 24.0)),
-                                                )
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                match self.ctrl.set_transcription("high") {
-                                                    Ok(tr) if tr == "high" => self.transcription = tr,
-                                                    Ok(_) => {}
-                                                    Err(e) => self.show_toast(e, true),
+                                                    match self.ctrl.set_transcription(tier_id) {
+                                                        Ok(tr) if tr != "downloading" => {
+                                                            self.transcription = tr;
+                                                        }
+                                                        Ok(_) => {}
+                                                        Err(e) => self.show_toast(e, true),
+                                                    }
                                                 }
                                             }
                                         });

@@ -170,7 +170,7 @@ impl Default for AppSettings {
             labels: HashMap::new(),
             subtitles: false,
             theme: "system".to_string(),
-            transcription: "standard".to_string(),
+            transcription: "fast".to_string(),
             record_mode: RecordMode::ScreenAndAudio,
             live_transcription: true,
             pick_parts: false,
@@ -249,7 +249,7 @@ pub fn load_settings(path: &Path) -> AppSettings {
         }
     }
     if let Some(tr) = raw.get("transcription").and_then(|v| v.as_str()) {
-        if matches!(tr, "standard" | "high") {
+        if matches!(tr, "fast" | "standard" | "high") {
             s.transcription = tr.to_string();
         }
     }

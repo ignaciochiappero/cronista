@@ -951,14 +951,16 @@ fn test_security_all_remote_files_have_pinned_commits_and_sha256() {
         canary_files, ort_wheel_file, parakeet_files, MIRROR_BASE, ORT_WIN_WHEEL_SHA256,
         ORT_WIN_WHEEL_URL,
     };
+    use cronista::engine::tinyasr_model::tinyasr_files;
 
     let is_sha256 = |s: &str| s.len() == 64 && s.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
 
     assert!(ORT_WIN_WHEEL_URL.starts_with("https://files.pythonhosted.org/"));
     assert!(is_sha256(ORT_WIN_WHEEL_SHA256));
 
-    let all_files: Vec<RemoteFile> = parakeet_files()
+    let all_files: Vec<RemoteFile> = tinyasr_files()
         .into_iter()
+        .chain(parakeet_files())
         .chain(canary_files())
         .chain(std::iter::once(ort_wheel_file()))
         .collect();
@@ -1071,6 +1073,7 @@ fn test_security_downloads_failover_to_mirror_on_404_and_corrupt_primary() {
 #[ignore]
 fn test_live_all_download_urls_reachable() {
     use cronista::engine::stt::{canary_files, ort_wheel_file, parakeet_files};
+    use cronista::engine::tinyasr_model::tinyasr_files;
     use std::time::Duration;
 
     let agent = ureq::AgentBuilder::new()
@@ -1079,8 +1082,9 @@ fn test_live_all_download_urls_reachable() {
         .user_agent("Cronista-HealthCheck")
         .build();
 
-    let all_files: Vec<RemoteFile> = parakeet_files()
+    let all_files: Vec<RemoteFile> = tinyasr_files()
         .into_iter()
+        .chain(parakeet_files())
         .chain(canary_files())
         .chain(std::iter::once(ort_wheel_file()))
         .collect();
@@ -1151,7 +1155,7 @@ fn test_live_all_download_urls_reachable() {
         }
     }
     eprintln!("Mirror health check: {primary_ok} primary OK, {fallback_ok} fallback OK, {fallback_warn} fallback warnings");
-    assert_eq!(primary_ok, 10, "expected all 10 primary mirror files verified");
+    assert_eq!(primary_ok, 13, "expected all 13 primary mirror files verified");
 }
 
 #[test]

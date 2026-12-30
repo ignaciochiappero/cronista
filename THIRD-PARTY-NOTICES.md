@@ -1,10 +1,15 @@
 # Third-party notices
 
-Cronista's own source code is licensed under the **MIT License** (see [LICENSE](LICENSE)), except two files ported from Google's gemma-translator that stay under the Apache License 2.0 (see [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) and [NOTICE](NOTICE)). Cronista 1.3.0 is a standalone native Rust application that links the crates below and optionally downloads or invokes the external runtime, models, and tools listed here, each under its own license.
+Cronista's own source code is licensed under the **MIT License** (see [LICENSE](LICENSE)), except two files ported from Google's gemma-translator that stay under the Apache License 2.0 (see [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) and [NOTICE](NOTICE)). Cronista 1.6.0 is a standalone native Rust application that links the crates below and bundles or optionally downloads/invokes the external runtime, models, and tools listed here, each under its own license.
 
-## Speech models (downloaded on demand, not bundled in the installer)
+## Speech models
 
-### Parakeet TDT 0.6B v3
+### TinyASR (`en-es-it-pt` + `tinylid`) & Silero VAD (instant default engine)
+
+- **Author & license:** Telegram Messenger / `dkaraush`, licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) ([TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), Rust inference crate [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)). Voice activity detection uses **Silero VAD** ([snakers4/silero-vad](https://github.com/snakers4/silero-vad)), licensed under the **MIT License**.
+- **Format used:** Unmodified INT4 Zipformer weights (`en-es-it-pt.tzf.gz`), `tinylid.bin.gz` spoken language identifier, and `silero_vad.onnx.gz` (~36.25 MiB total), pinned to revision `0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239`, mirrored on Cronista's immutable `models-v1` release with automatic failover to Hugging Face and SHA-256 verification. Bundled directly inside the Microsoft Store MSIX package (`models\tinyasr\`) for zero-download first launch, and downloaded on demand into `%LOCALAPPDATA%\Cronista\models\tinyasr\` (or `~/.local/share/cronista/models/tinyasr/` on Linux) for standalone installs.
+
+### Parakeet TDT 0.6B v3 (optional Standard tier)
 
 - **Author & license:** NVIDIA, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)).
 - **Format used:** Unmodified int8 ONNX conversion by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), pinned to revision `96a516af41686ac16739edcdf3f3292d8cab5789` (tag `onnx-asr-v0.13`), mirrored on Cronista's immutable `models-v1` release with automatic failover to Hugging Face and SHA-256 verification, downloaded once on user request into `%LOCALAPPDATA%\Cronista\models\parakeet-tdt-0.6b-v3\`.
@@ -38,6 +43,7 @@ Direct runtime dependencies from `Cargo.toml` (resolved versions in `Cargo.lock`
 | `dirs` | 6.0.0 | MIT OR Apache-2.0 |
 | `eframe` | 0.31.1 | MIT OR Apache-2.0 |
 | `egui` | 0.31.1 | MIT OR Apache-2.0 |
+| `flate2` | 1.1.11 | MIT OR Apache-2.0 |
 | `image` | 0.25.10 | MIT OR Apache-2.0 |
 | `ndarray` | 0.17.2 | MIT OR Apache-2.0 |
 | `ort` | 2.0.0-rc.15 | MIT OR Apache-2.0 |
@@ -50,6 +56,7 @@ Direct runtime dependencies from `Cargo.toml` (resolved versions in `Cargo.lock`
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 |
+| `tinyasr` | 0.1.0 (`c2e03f26`) | Apache-2.0 |
 | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | `ureq` | 2.12.1 | MIT OR Apache-2.0 |
 | `uuid` | 1.29.3 | Apache-2.0 OR MIT |

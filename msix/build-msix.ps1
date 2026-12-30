@@ -35,6 +35,8 @@ param(
 
     [string]$OrtDir = "$env:LOCALAPPDATA\Cronista\runtime",
 
+    [string]$TinyAsrDir = "$env:LOCALAPPDATA\Cronista\models\tinyasr",
+
     [string]$SdkToolsDir = "",
 
     [switch]$SkipCargoBuild,
@@ -119,6 +121,18 @@ if ($FfmpegLicense -and (Test-Path $FfmpegLicense)) {
 Copy-Item -Force $ortDll (Join-Path $layout "runtime\onnxruntime.dll")
 if (Test-Path $ortShared) {
     Copy-Item -Force $ortShared (Join-Path $layout "runtime\onnxruntime_providers_shared.dll")
+}
+
+# Bundle TinyASR INT4 weights (~36 MB) when present so Store installs transcribe out-of-the-box
+if ($TinyAsrDir -and (Test-Path (Join-Path $TinyAsrDir "en-es-it-pt.tzf.gz")) -and (Test-Path (Join-Path $TinyAsrDir "silero_vad.onnx.gz"))) {
+    $tinyDest = Join-Path $layout "models\tinyasr"
+    New-Item -ItemType Directory -Force -Path $tinyDest | Out-Null
+    Copy-Item -Force (Join-Path $TinyAsrDir "en-es-it-pt.tzf.gz") $tinyDest
+    Copy-Item -Force (Join-Path $TinyAsrDir "silero_vad.onnx.gz") $tinyDest
+    if (Test-Path (Join-Path $TinyAsrDir "tinylid.bin.gz")) {
+        Copy-Item -Force (Join-Path $TinyAsrDir "tinylid.bin.gz") $tinyDest
+    }
+    Write-Host "Bundled TinyASR instant speech weights into MSIX layout."
 }
 
 # Render AppxManifest.xml with exact Partner Center identity using XML DOM

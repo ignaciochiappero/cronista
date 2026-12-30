@@ -46,6 +46,26 @@ pub fn app_root() -> PathBuf {
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
+/// Candidate paths for TinyASR (`en-es-it-pt.tzf.gz` + `silero_vad.onnx.gz` + `tinylid.bin.gz`):
+/// 1. `<exe_dir>/models/tinyasr` (supports zero-download bundled MSIX / portable builds)
+/// 2. `<cwd>/models/tinyasr` (in debug builds)
+/// 3. `%LOCALAPPDATA%/Cronista/models/tinyasr` (or `~/.local/share/cronista/models/tinyasr`)
+pub fn tinyasr_model_dir() -> PathBuf {
+    let rel = PathBuf::from("models").join("tinyasr");
+    let beside_exe = app_root().join(&rel);
+    if beside_exe.join("en-es-it-pt.tzf.gz").is_file() {
+        return beside_exe;
+    }
+    #[cfg(debug_assertions)]
+    if let Ok(cwd) = env::current_dir() {
+        let in_cwd = cwd.join(&rel);
+        if in_cwd.join("en-es-it-pt.tzf.gz").is_file() {
+            return in_cwd;
+        }
+    }
+    data_dir().join(&rel)
+}
+
 /// Candidate paths for Parakeet TDT 0.6B v3 (int8):
 /// 1. `<exe_dir>/models/parakeet-tdt-0.6b-v3`
 /// 2. `<cwd>/models/parakeet-tdt-0.6b-v3`

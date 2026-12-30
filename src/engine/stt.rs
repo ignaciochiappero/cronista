@@ -4,6 +4,7 @@
 use crate::downloads::RemoteFile;
 use crate::engine::canary_pass::CanaryRecognizer;
 use crate::engine::final_pass::{join_tokens, SpeechModel, TimestampedResult};
+use crate::engine::tinyasr_model::TinyAsrModel;
 use crate::paths::{app_root, runtime_dir};
 use ndarray::{Array1, Array2, Array3, ArrayD, IxDyn};
 use ort::session::builder::GraphOptimizationLevel;
@@ -971,8 +972,9 @@ impl CanaryRecognizer for CanaryModel {
     }
 }
 
-/// Kiri-style lazy model manager: keeps RAM at ~20-35 MB while idle by loading Parakeet on demand
-/// and automatically dropping the ONNX sessions after `idle_unload` elapses without activity.
+/// Kiri-style lazy model manager: keeps RAM at ~20-35 MB while idle by loading the active
+/// speech engine (`TinyASR` ~110 MB or `Parakeet TDT v3` ~1.1 GB) on demand and automatically
+/// unloading it after `idle_unload` elapses without activity.
 pub struct LazyModelManager {
     threads: usize,
     idle_unload: Duration,
@@ -980,7 +982,10 @@ pub struct LazyModelManager {
 }
 
 struct LazyInner {
+    tinyasr: Option<Arc<TinyAsrModel>>,
     parakeet: Option<Arc<ParakeetModel>>,
+    preferred_tier: String,
+    default_lang: String,
     last_used: Instant,
     active_users: usize,
 }
@@ -991,14 +996,53 @@ impl LazyModelManager {
             threads,
             idle_unload: Duration::from_secs(idle_unload_secs),
             inner: Mutex::new(LazyInner {
+                tinyasr: None,
                 parakeet: None,
+                preferred_tier: "fast".to_string(),
+                default_lang: "es".to_string(),
                 last_used: Instant::now(),
                 active_users: 0,
             }),
         }
     }
 
-    pub fn is_model_present_on_disk(&self) -> bool {
+    pub fn set_preferred_tier(&self, tier: &str) {
+        let mut guard = self.inner.lock().unwrap();
+        let next = match tier {
+            "fast" | "standard" | "high" => tier,
+            _ => "fast",
+        };
+        if guard.preferred_tier != next {
+            guard.preferred_tier = next.to_string();
+            // Free the previously cached engine if nobody is actively using it.
+            if guard.active_users == 0 {
+                if next == "fast" {
+                    guard.parakeet = None;
+                } else {
+                    guard.tinyasr = None;
+                }
+            }
+        }
+    }
+
+    pub fn preferred_tier(&self) -> String {
+        self.inner.lock().unwrap().preferred_tier.clone()
+    }
+
+    pub fn set_default_lang(&self, lang: &str) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.default_lang = lang.to_string();
+        if let Some(m) = guard.tinyasr.as_ref() {
+            m.set_default_lang(lang);
+        }
+    }
+
+    pub fn is_tinyasr_present_on_disk(&self) -> bool {
+        let dir = crate::paths::tinyasr_model_dir();
+        dir.join("en-es-it-pt.tzf.gz").is_file() && dir.join("silero_vad.onnx.gz").is_file()
+    }
+
+    pub fn is_parakeet_present_on_disk(&self) -> bool {
         let dir = crate::paths::parakeet_model_dir();
         dir.join("encoder-model.int8.onnx").is_file()
             && dir.join("decoder_joint-model.int8.onnx").is_file()
@@ -1006,26 +1050,70 @@ impl LazyModelManager {
             && find_onnxruntime_lib().is_some()
     }
 
-    pub fn is_loaded_in_ram(&self) -> bool {
-        self.inner.lock().unwrap().parakeet.is_some()
+    pub fn is_model_present_on_disk(&self) -> bool {
+        self.is_tinyasr_present_on_disk() || self.is_parakeet_present_on_disk()
     }
 
-    /// Acquires Parakeet (loading from disk if currently sleeping).
-    pub fn acquire_parakeet(&self) -> Result<Arc<ParakeetModel>, String> {
+    pub fn is_loaded_in_ram(&self) -> bool {
+        let guard = self.inner.lock().unwrap();
+        guard.tinyasr.is_some() || guard.parakeet.is_some()
+    }
+
+    fn should_use_tinyasr(&self) -> bool {
+        let tier = self.inner.lock().unwrap().preferred_tier.clone();
+        let has_tiny = self.is_tinyasr_present_on_disk();
+        let has_para = self.is_parakeet_present_on_disk();
+        if tier == "fast" && has_tiny {
+            true
+        } else if !has_para && has_tiny {
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Acquires the active speech model (`TinyASR` in Fast mode or when Parakeet isn't installed;
+    /// `Parakeet TDT v3` in Standard/High mode when installed), loading from disk if sleeping.
+    pub fn acquire_parakeet(&self) -> Result<Arc<dyn SpeechModel>, String> {
+        if self.should_use_tinyasr() {
+            let default_lang = {
+                let mut guard = self.inner.lock().unwrap();
+                if let Some(m) = guard.tinyasr.as_ref().cloned() {
+                    guard.active_users += 1;
+                    guard.last_used = Instant::now();
+                    return Ok(m as Arc<dyn SpeechModel>);
+                }
+                guard.default_lang.clone()
+            };
+            let loaded = Arc::new(TinyAsrModel::load(
+                &crate::paths::tinyasr_model_dir(),
+                self.threads,
+                &default_lang,
+            )?);
+            let mut guard = self.inner.lock().unwrap();
+            guard.tinyasr = Some(Arc::clone(&loaded));
+            guard.active_users += 1;
+            guard.last_used = Instant::now();
+            return Ok(loaded as Arc<dyn SpeechModel>);
+        }
+
         {
             let mut guard = self.inner.lock().unwrap();
             if let Some(m) = guard.parakeet.as_ref().cloned() {
                 guard.active_users += 1;
                 guard.last_used = Instant::now();
-                return Ok(m);
+                return Ok(m as Arc<dyn SpeechModel>);
             }
         }
-        let loaded = Arc::new(ParakeetModel::load(&crate::paths::parakeet_model_dir(), self.threads)?);
+        let loaded = Arc::new(ParakeetModel::load(
+            &crate::paths::parakeet_model_dir(),
+            self.threads,
+        )?);
         let mut guard = self.inner.lock().unwrap();
         guard.parakeet = Some(Arc::clone(&loaded));
         guard.active_users += 1;
         guard.last_used = Instant::now();
-        Ok(loaded)
+        Ok(loaded as Arc<dyn SpeechModel>)
     }
 
     pub fn release_parakeet(&self) {
@@ -1034,27 +1122,29 @@ impl LazyModelManager {
         guard.last_used = Instant::now();
     }
 
-    /// Unloads Parakeet from RAM if idle longer than `idle_unload` and nobody is using it.
+    /// Unloads cached models from RAM if idle longer than `idle_unload` and nobody is using them.
     pub fn maybe_unload_idle(&self) -> bool {
         if self.idle_unload.is_zero() {
             return false;
         }
         let mut guard = self.inner.lock().unwrap();
         if guard.active_users == 0
-            && guard.parakeet.is_some()
+            && (guard.parakeet.is_some() || guard.tinyasr.is_some())
             && guard.last_used.elapsed() >= self.idle_unload
         {
             guard.parakeet = None;
+            guard.tinyasr = None;
             return true;
         }
         false
     }
 
-    /// Force-unloads Parakeet immediately if no task is active.
+    /// Force-unloads cached models immediately if no task is active.
     pub fn unload_now(&self) -> bool {
         let mut guard = self.inner.lock().unwrap();
-        if guard.active_users == 0 && guard.parakeet.is_some() {
+        if guard.active_users == 0 && (guard.parakeet.is_some() || guard.tinyasr.is_some()) {
             guard.parakeet = None;
+            guard.tinyasr = None;
             return true;
         }
         false

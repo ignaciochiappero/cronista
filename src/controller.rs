@@ -14,6 +14,7 @@ use crate::engine::stt::{
     canary_files, extract_ort_runtime, find_onnxruntime_lib, parakeet_files, platform_ort_wheel,
     CanaryModel, LazyModelManager,
 };
+use crate::engine::tinyasr_model::tinyasr_files;
 use crate::engine::transcript::TranscriptionSegment;
 use crate::engine::voices::{line, speakers, SOURCES};
 use crate::engine::wasapi::AudioDevice;
@@ -26,7 +27,9 @@ use crate::importer::{
 };
 use crate::language::{default_labels, default_title, language_or_default};
 use crate::library::{Library, NewRecording, RecordingDetail, RecordingSummary};
-use crate::paths::{canary_model_dir, data_dir, parakeet_model_dir, recordings_dir, runtime_dir};
+use crate::paths::{
+    canary_model_dir, data_dir, parakeet_model_dir, recordings_dir, runtime_dir, tinyasr_model_dir,
+};
 use crate::settings::{
     clean_labels, load_settings, save_settings_patch, AppSettings, DictationHotkey, DictationMode,
     RecordMode, THEMES,
@@ -235,6 +238,8 @@ impl AppController {
             4,
             settings.model_idle_unload_secs,
         ));
+        model_mgr.set_default_lang(settings.language.as_deref().unwrap_or("es"));
+        model_mgr.set_preferred_tier(&settings.transcription);
 
         let ctrl = Arc::new(Self {
             data_path: data,
@@ -373,6 +378,77 @@ impl AppController {
         }
     }
 
+    pub fn is_tinyasr_ready(&self) -> bool {
+        self.model_mgr.is_tinyasr_present_on_disk()
+    }
+
+    pub fn is_parakeet_ready(&self) -> bool {
+        self.model_mgr.is_parakeet_present_on_disk()
+    }
+
+    /// Downloads the ultra-lightweight TinyASR engine (~36 MB, zero ONNX Runtime required)
+    /// and immediately activates `"fast"` mode.
+    pub fn download_tinyasr(self: &Arc<Self>) {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.downloading_parakeet {
+                return;
+            }
+            st.downloading_parakeet = true;
+        }
+        self.parakeet_download_stop.store(false, Ordering::Relaxed);
+
+        let files = tinyasr_files();
+        let total: u64 = files.iter().map(|f| f.size).sum();
+        self.emit(UiEvent::Model(ModelStatus::Downloading { done: 0, total }));
+
+        let ctrl = Arc::clone(self);
+        thread::spawn(move || {
+            let stop_flag = Arc::clone(&ctrl.parakeet_download_stop);
+            let mut last_emit = Instant::now() - Duration::from_secs(1);
+            let target_dir = tinyasr_model_dir();
+            let res = download(
+                &target_dir,
+                &files,
+                |done, tot| {
+                    let now = Instant::now();
+                    if now.duration_since(last_emit) >= Duration::from_millis(200) || done == tot {
+                        last_emit = now;
+                        ctrl.emit(UiEvent::Model(ModelStatus::Downloading { done, total: tot }));
+                    }
+                },
+                || stop_flag.load(Ordering::Relaxed),
+                60,
+            );
+            ctrl.state.lock().unwrap().downloading_parakeet = false;
+            match res {
+                Ok(()) => {
+                    let mut p = Map::new();
+                    p.insert("transcription".into(), Value::String("fast".into()));
+                    let _ = save_settings_patch(&ctrl.settings_path, p);
+                    ctrl.model_mgr.set_preferred_tier("fast");
+                    ctrl.emit(UiEvent::Model(ModelStatus::Sleeping));
+                    let c_state = ctrl.canary_status();
+                    ctrl.emit(UiEvent::Canary {
+                        state: c_state,
+                        transcription: "fast".into(),
+                    });
+                    ctrl.emit(UiEvent::Notice("TinyASR engine ready (~36 MB)".into()));
+                }
+                Err(DownloadError::Cancelled) => {
+                    ctrl.emit(UiEvent::Model(ctrl.initial_model_status()));
+                }
+                Err(DownloadError::Failed(msg)) => {
+                    ctrl.emit(UiEvent::Model(ctrl.initial_model_status()));
+                    ctrl.emit(UiEvent::Error {
+                        message: msg,
+                        recording_id: None,
+                    });
+                }
+            }
+        });
+    }
+
     pub fn download_parakeet_and_runtime(self: &Arc<Self>) {
         {
             let mut st = self.state.lock().unwrap();
@@ -494,18 +570,23 @@ impl AppController {
             ctrl.state.lock().unwrap().downloading_parakeet = false;
             match res {
                 Ok(()) => {
+                    let mut p = Map::new();
+                    p.insert("transcription".into(), Value::String("standard".into()));
+                    let _ = save_settings_patch(&ctrl.settings_path, p);
+                    ctrl.model_mgr.set_preferred_tier("standard");
                     ctrl.emit(UiEvent::Model(ModelStatus::Sleeping));
-                    ctrl.emit(UiEvent::Notice("Speech engine ready".into()));
+                    let c_state = ctrl.canary_status();
+                    ctrl.emit(UiEvent::Canary {
+                        state: c_state,
+                        transcription: "standard".into(),
+                    });
+                    ctrl.emit(UiEvent::Notice("Parakeet engine ready".into()));
                 }
                 Err(DownloadError::Cancelled) => {
-                    ctrl.emit(UiEvent::Model(ModelStatus::Missing {
-                        dir: target_dir.to_string_lossy().into_owned(),
-                    }));
+                    ctrl.emit(UiEvent::Model(ctrl.initial_model_status()));
                 }
                 Err(DownloadError::Failed(msg)) => {
-                    ctrl.emit(UiEvent::Model(ModelStatus::Missing {
-                        dir: target_dir.to_string_lossy().into_owned(),
-                    }));
+                    ctrl.emit(UiEvent::Model(ctrl.initial_model_status()));
                     ctrl.emit(UiEvent::Error {
                         message: msg,
                         recording_id: None,
@@ -543,6 +624,7 @@ impl AppController {
         if let Some(l) = language {
             if matches!(l, "en" | "es") {
                 patch.insert("language".into(), Value::String(l.to_string()));
+                self.model_mgr.set_default_lang(l);
             }
         }
         if let Some(t) = tour_seen {
@@ -771,28 +853,56 @@ impl AppController {
 
     pub fn active_transcription_quality(&self) -> String {
         let chosen = self.load_settings().transcription;
-        if chosen == "high" && matches!(self.canary_status(), CanaryState::Ready) {
-            "high".to_string()
-        } else {
-            "standard".to_string()
-        }
+        let has_tiny = self.model_mgr.is_tinyasr_present_on_disk();
+        let has_para = self.model_mgr.is_parakeet_present_on_disk();
+        let has_canary = matches!(self.canary_status(), CanaryState::Ready)
+            && find_onnxruntime_lib().is_some();
+
+        let active = match chosen.as_str() {
+            "high" if has_canary => "high",
+            "standard" if has_para => "standard",
+            "fast" if has_tiny => "fast",
+            _ if has_tiny => "fast",
+            _ if has_para => "standard",
+            _ => "fast",
+        };
+        self.model_mgr.set_preferred_tier(active);
+        active.to_string()
     }
 
     pub fn set_transcription(self: &Arc<Self>, quality: &str) -> Result<String, String> {
+        if quality == "fast" {
+            self.download_stop.store(true, Ordering::Relaxed);
+            if self.model_mgr.is_tinyasr_present_on_disk() {
+                let mut p = Map::new();
+                p.insert("transcription".into(), Value::String("fast".into()));
+                let _ = save_settings_patch(&self.settings_path, p);
+                self.model_mgr.set_preferred_tier("fast");
+                return Ok("fast".into());
+            }
+            self.download_tinyasr();
+            return Ok("downloading".into());
+        }
         if quality == "standard" {
             self.download_stop.store(true, Ordering::Relaxed);
-            let mut p = Map::new();
-            p.insert("transcription".into(), Value::String("standard".into()));
-            let _ = save_settings_patch(&self.settings_path, p);
-            return Ok("standard".into());
+            if self.model_mgr.is_parakeet_present_on_disk() {
+                let mut p = Map::new();
+                p.insert("transcription".into(), Value::String("standard".into()));
+                let _ = save_settings_patch(&self.settings_path, p);
+                self.model_mgr.set_preferred_tier("standard");
+                return Ok("standard".into());
+            }
+            self.download_parakeet_and_runtime();
+            return Ok("downloading".into());
         }
         if quality != "high" {
             return Err("Unknown transcription quality.".into());
         }
-        if matches!(self.canary_status(), CanaryState::Ready) {
+        if matches!(self.canary_status(), CanaryState::Ready) && find_onnxruntime_lib().is_some() {
             let mut p = Map::new();
             p.insert("transcription".into(), Value::String("high".into()));
             let _ = save_settings_patch(&self.settings_path, p);
+            self.model_mgr.set_preferred_tier("high");
             return Ok("high".into());
         }
 
@@ -804,7 +914,20 @@ impl AppController {
         self.download_stop.store(false, Ordering::Relaxed);
         drop(st);
 
-        let total: u64 = canary_files().iter().map(|f| f.size).sum();
+        let ort_wheel = if find_onnxruntime_lib().is_none() {
+            match platform_ort_wheel() {
+                Ok(wheel) => Some(wheel),
+                Err(message) => {
+                    self.state.lock().unwrap().downloading_canary = false;
+                    return Err(message);
+                }
+            }
+        } else {
+            None
+        };
+        let ort_size = ort_wheel.as_ref().map_or(0, |w| w.size);
+        let c_files = canary_files();
+        let total: u64 = c_files.iter().map(|f| f.size).sum::<u64>() + ort_size;
         self.emit(UiEvent::Canary {
             state: CanaryState::Downloading {
                 done: 0,
@@ -820,26 +943,86 @@ impl AppController {
             let mut last_emit = Instant::now() - Duration::from_secs(1);
             let mut first_done: Option<u64> = None;
             let stop_flag = Arc::clone(&ctrl.download_stop);
-            let files = canary_files();
+            let mut offset = 0u64;
+
+            if let Some(wheel) = ort_wheel {
+                let rt_dir = runtime_dir();
+                let whl_path = rt_dir.join(&wheel.name);
+                let w_list = vec![wheel];
+                match download(
+                    &rt_dir,
+                    &w_list,
+                    |done, _| {
+                        let now = Instant::now();
+                        if now.duration_since(last_emit) >= Duration::from_millis(250) {
+                            last_emit = now;
+                            ctrl.emit(UiEvent::Canary {
+                                state: CanaryState::Downloading {
+                                    done,
+                                    total,
+                                    eta: None,
+                                },
+                                transcription: ctrl.active_transcription_quality(),
+                            });
+                        }
+                    },
+                    || stop_flag.load(Ordering::Relaxed),
+                    60,
+                ) {
+                    Ok(()) => {
+                        if let Err(err) = extract_ort_runtime(&whl_path, &rt_dir) {
+                            let _ = fs::remove_file(&whl_path);
+                            ctrl.state.lock().unwrap().downloading_canary = false;
+                            let tr = ctrl.active_transcription_quality();
+                            ctrl.emit(UiEvent::Canary {
+                                state: CanaryState::Error(err),
+                                transcription: tr,
+                            });
+                            return;
+                        }
+                        let _ = fs::remove_file(&whl_path);
+                        offset = ort_size;
+                    }
+                    Err(DownloadError::Cancelled) => {
+                        ctrl.state.lock().unwrap().downloading_canary = false;
+                        let tr = ctrl.active_transcription_quality();
+                        ctrl.emit(UiEvent::Canary {
+                            state: CanaryState::Missing,
+                            transcription: tr,
+                        });
+                        return;
+                    }
+                    Err(DownloadError::Failed(msg)) => {
+                        ctrl.state.lock().unwrap().downloading_canary = false;
+                        let tr = ctrl.active_transcription_quality();
+                        ctrl.emit(UiEvent::Canary {
+                            state: CanaryState::Error(msg),
+                            transcription: tr,
+                        });
+                        return;
+                    }
+                }
+            }
 
             let res = download(
                 &canary_model_dir(),
-                &files,
-                |done, tot| {
-                    let first = *first_done.get_or_insert(done);
+                &c_files,
+                |done, _| {
+                    let abs_done = offset + done;
+                    let first = *first_done.get_or_insert(abs_done);
                     let now = Instant::now();
-                    let eta = if done > first {
+                    let eta = if abs_done > first {
                         let elapsed = now.duration_since(started).as_secs_f64();
-                        Some(((tot.saturating_sub(done)) as f64 * elapsed / (done - first) as f64).round() as u64)
+                        Some(((total.saturating_sub(abs_done)) as f64 * elapsed / (abs_done - first) as f64).round() as u64)
                     } else {
                         None
                     };
-                    if now.duration_since(last_emit) >= Duration::from_millis(250) || done == tot {
+                    if now.duration_since(last_emit) >= Duration::from_millis(250) || abs_done == total {
                         last_emit = now;
                         ctrl.emit(UiEvent::Canary {
                             state: CanaryState::Downloading {
-                                done,
-                                total: tot,
+                                done: abs_done,
+                                total,
                                 eta,
                             },
                             transcription: ctrl.active_transcription_quality(),
@@ -856,6 +1039,7 @@ impl AppController {
                         let mut p = Map::new();
                         p.insert("transcription".into(), Value::String("high".into()));
                         let _ = save_settings_patch(&ctrl.settings_path, p);
+                        ctrl.model_mgr.set_preferred_tier("high");
                     }
                     CanaryState::Ready
                 }
