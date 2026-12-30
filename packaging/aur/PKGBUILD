@@ -16,7 +16,7 @@ pkgdesc='Offline transcription, subtitles and system-wide voice dictation'
 arch=('x86_64')
 url='https://github.com/ignaciochiappero/cronista'
 license=('MIT' 'Apache-2.0')
-depends=('alsa-lib' 'ffmpeg' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
+depends=('alsa-lib' 'ffmpeg' 'libgcc' 'libstdc++' 'glibc' 'hicolor-icon-theme')
 makedepends=('cargo')
 optdepends=(
   'onnxruntime-cpu: use the system ONNX Runtime instead of downloading one'
