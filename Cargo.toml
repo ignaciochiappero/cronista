@@ -29,7 +29,7 @@ sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
-printpdf = { version = "0.13", default-features = false }
+printpdf = { version = "0.14", default-features = false }
 rfd = "0.18"
 arboard = "3"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
